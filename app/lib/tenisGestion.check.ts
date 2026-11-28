@@ -30,6 +30,11 @@ import {
   validarRango,
   horaSnapshot,
   REPORTES,
+  cambioInicial,
+  canchasOcupadasCambio,
+  hayCambioHorario,
+  mensajeCambioHorario,
+  validarCambioHorario,
 } from './tenisGestion'
 
 let casos = 0
@@ -283,6 +288,73 @@ caso('editar bloque desde la grilla: fijo y puntual', () => {
   assert.equal(bloqueDesdeItem({ ...fijo, tipo: 'raro' }, '2026-11-21').tipo, 'clase')
   // Sin título: vacío para que la gestora lo complete.
   assert.equal(bloqueDesdeItem({ ...puntual, titulo: null }, '2026-11-21').titulo, '')
+})
+
+// ─── Cambiar horario o cancha (gestora) ───────────────────────────────────────
+
+const reservaCambio = {
+  reserva_id: 'r1', cancha_id: 'c1', estado: 'confirmada',
+  inicio: '2026-11-21T20:00:00.000Z', fin: '2026-11-21T21:00:00.000Z',
+}
+
+caso('cambio de horario: arranca con la fecha, la cancha y el turno actuales', () => {
+  assert.deepEqual(cambioInicial(reservaCambio), { fecha: '2026-11-21', cancha_id: 'c1', desde: '17:00', hasta: '18:00' })
+})
+
+caso('cambio de horario: valida y arma el turno nuevo', () => {
+  const abierto = { desde: '09:00', hasta: '22:00', abierto: true }
+  assert.deepEqual(validarCambioHorario({ fecha: '2026-11-21', desde: '9', hasta: '10:30' }, abierto, 30), {
+    ok: true, inicio: '2026-11-21T09:00:00-03:00', fin: '2026-11-21T10:30:00-03:00', minutos: 90,
+  })
+  // Alargar o acortar en pasos de 30: media hora es lo mínimo.
+  assert.equal(validarCambioHorario({ fecha: '2026-11-21', desde: '21:30', hasta: '22' }, abierto, 30).ok, true)
+  const error = (desde: string, hasta: string, h: typeof abierto | null = abierto) => {
+    const r = validarCambioHorario({ fecha: '2026-11-21', desde, hasta }, h, 30)
+    return r.ok ? null : r.mensaje
+  }
+  assert.equal(error('x', '10'), 'Usá horas como 9:00 o 18:30.')
+  assert.equal(error('9:15', '10:15'), 'Los turnos van en punto o y media (pasos de 30 minutos).')
+  assert.equal(error('10', '10'), 'La hora de fin tiene que ser posterior a la de inicio.')
+  assert.equal(error('11', '10'), 'La hora de fin tiene que ser posterior a la de inicio.')
+  assert.equal(error('8:30', '9:30'), 'Ese día las canchas abren de 09:00 a 22:00.')
+  assert.equal(error('21:30', '22:30'), 'Ese día las canchas abren de 09:00 a 22:00.')
+  assert.equal(error('10', '11', { desde: '09:00', hasta: '22:00', abierto: false }), 'Ese día las canchas no abren.')
+  // Sin horario del día (todavía cargando o el servidor no lo mandó): sólo valida la grilla.
+  assert.equal(error('7', '8', null), null)
+  assert.equal(validarCambioHorario({ fecha: '21/11', desde: '9', hasta: '10' }, abierto, 30).ok, false)
+})
+
+caso('cambio de horario: detecta si cambió algo (sólo la cancha cuenta)', () => {
+  const r = { inicio: '2026-11-21T17:00:00-03:00', fin: '2026-11-21T18:00:00-03:00' }
+  assert.equal(hayCambioHorario(reservaCambio, 'c1', r.inicio, r.fin), false)
+  assert.equal(hayCambioHorario(reservaCambio, 'c2', r.inicio, r.fin), true)
+  assert.equal(hayCambioHorario(reservaCambio, 'c1', r.inicio, '2026-11-21T18:30:00-03:00'), true)
+})
+
+caso('cambio de horario: canchas ocupadas en el turno nuevo (sin contar la misma reserva)', () => {
+  const items = [
+    reservaCambio,
+    { reserva_id: 'r2', cancha_id: 'c2', estado: 'confirmada', inicio: '2026-11-21T20:30:00.000Z', fin: '2026-11-21T21:30:00.000Z' },
+    { reserva_id: 'r3', cancha_id: 'c3', estado: 'cancelada', inicio: '2026-11-21T20:00:00.000Z', fin: '2026-11-21T21:00:00.000Z' },
+    { reserva_id: null, cancha_id: 'c4', estado: null, inicio: '2026-11-21T21:00:00.000Z', fin: '2026-11-21T22:00:00.000Z' },
+  ]
+  const ocupadas = canchasOcupadasCambio(items, 'r1', '2026-11-21T17:00:00-03:00', '2026-11-21T18:00:00-03:00')
+  assert.deepEqual([...ocupadas].sort(), ['c2'])
+  // Bloque de todas las canchas: ocupa todas (marca '*').
+  const todas = canchasOcupadasCambio([{ reserva_id: null, cancha_id: null, estado: null,
+    inicio: '2026-11-21T20:00:00.000Z', fin: '2026-11-21T20:30:00.000Z' }], 'r1', '2026-11-21T17:00:00-03:00', '2026-11-21T18:00:00-03:00')
+  assert.equal(todas.has('*'), true)
+})
+
+caso('cambio de horario: mensajes de error para la gestora', () => {
+  const pg = (codigo: string, details?: string) => ({ code: 'P0001', message: codigo, details })
+  assert.equal(mensajeCambioHorario(pg('reserva_no_editable'), 'x'),
+    'Esta reserva ya no se puede mover: está cancelada, vencida o el turno ya terminó.')
+  assert.equal(mensajeCambioHorario(pg('jugador_ocupado', 'Pérez Juan'), 'x'), 'Pérez Juan ya tiene otro turno a esa hora.')
+  assert.equal(mensajeCambioHorario(pg('jugador_ocupado'), 'x'), 'Uno de los jugadores ya tiene otro turno a esa hora.')
+  assert.equal(mensajeCambioHorario(pg('turno_ocupado'), 'x'), 'Ese horario ya está ocupado. Elegí otro.')
+  assert.equal(mensajeCambioHorario(pg('bloqueado'), 'x'), 'La cancha no está disponible en ese horario.')
+  assert.equal(mensajeCambioHorario(null, 'x'), 'x')
 })
 
 console.log(`tenisGestion.check.ts: ${casos} casos OK`)
