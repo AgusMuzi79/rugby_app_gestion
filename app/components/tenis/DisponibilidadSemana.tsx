@@ -1,25 +1,29 @@
 import { useMemo, useState } from 'react'
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet, useWindowDimensions } from 'react-native'
+import { Feather } from '@expo/vector-icons'
 import { calorTenis, colors, fonts } from '@/constants/theme'
 import { ErrorCarga } from '@/components/shared/ErrorCarga'
 import { useTenisSemana } from '@/hooks/useTenisSocio'
 import { etiquetaDiaCorta, isoArgentina, minutosDeHora, horaDeMinutos, type Modalidad } from '@/lib/tenis'
-import { HORA_W, lineaAhora, nivelCalor, paginar, textoDisponibles, type DiaSemana } from '@/lib/tenisGrilla'
+import { HORA_W, etiquetaSemana, lineaAhora, nivelCalor, paginar, sumarDias, textoDisponibles, type DiaSemana } from '@/lib/tenisGrilla'
 import { Chip } from './ui'
 
 // Vista "Semana": tres días por pantalla, se
 // pasa de a tres deslizando; cada media hora dice cuántas canchas tienen lugar
 // para un turno de esa modalidad, con colores de calor (verde muchas, ámbar,
 // naranja pocas, bordó completo). Tocar una celda abre ese día en la grilla.
+// Con `onCambiarDesde` (gestora) arriba hay flechas para pasar a la semana
+// anterior o siguiente, sin límite.
 
 const DIAS_POR_PAGINA = 3
 const CELDA_H = 40
 
-export function DisponibilidadSemana({ desde, dias, ahoraMs, onElegirDia }: {
+export function DisponibilidadSemana({ desde, dias, ahoraMs, onElegirDia, onCambiarDesde }: {
   desde:       string
   dias:        number
   ahoraMs:     number
   onElegirDia: (fecha: string) => void
+  onCambiarDesde?: (desde: string) => void
 }) {
   const ventana = useWindowDimensions()
   const [ancho, setAncho] = useState<number | null>(null)
@@ -32,6 +36,13 @@ export function DisponibilidadSemana({ desde, dias, ahoraMs, onElegirDia }: {
 
   return (
     <View onLayout={e => setAncho(e.nativeEvent.layout.width)}>
+      {onCambiarDesde && (
+        <View style={s.semanas}>
+          <FlechaSemana icono="chevron-left" label="Semana anterior" onPress={() => onCambiarDesde(sumarDias(desde, -dias))} />
+          <Text style={s.semanaTexto} accessibilityRole="header" numberOfLines={1}>{etiquetaSemana(desde, dias)}</Text>
+          <FlechaSemana icono="chevron-right" label="Semana siguiente" onPress={() => onCambiarDesde(sumarDias(desde, dias))} />
+        </View>
+      )}
       <View style={s.modalidades}>
         <Chip texto="SINGLES" activo={modalidad === 'singles'} onPress={() => setModalidad('singles')} />
         <Chip texto="DOBLES" activo={modalidad === 'dobles'} onPress={() => setModalidad('dobles')} />
@@ -44,7 +55,7 @@ export function DisponibilidadSemana({ desde, dias, ahoraMs, onElegirDia }: {
         <Text style={s.vacio}>No hay horarios para mostrar.</Text>
       ) : (
         <ScrollView style={{ maxHeight: Math.max(320, ventana.height * 0.7) }} nestedScrollEnabled showsVerticalScrollIndicator={false}>
-          <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false} nestedScrollEnabled>
+          <ScrollView key={desde} horizontal pagingEnabled showsHorizontalScrollIndicator={false} nestedScrollEnabled>
             {paginas.map(p => (
               <Pagina key={p[0].fecha} dias={p} ancho={paginaW} colW={colW} ahoraMs={ahoraMs} onElegirDia={onElegirDia} />
             ))}
@@ -53,6 +64,16 @@ export function DisponibilidadSemana({ desde, dias, ahoraMs, onElegirDia }: {
       )}
       {error && semana && <Text style={s.error}>{error}</Text>}
     </View>
+  )
+}
+
+function FlechaSemana({ icono, label, onPress }: {
+  icono: 'chevron-left' | 'chevron-right'; label: string; onPress: () => void
+}) {
+  return (
+    <TouchableOpacity style={s.flecha} onPress={onPress} accessibilityRole="button" accessibilityLabel={label}>
+      <Feather name={icono} size={24} color={colors.texto} />
+    </TouchableOpacity>
   )
 }
 
@@ -118,6 +139,9 @@ function Pagina({ dias, ancho, colW, ahoraMs, onElegirDia }: {
 
 const s = StyleSheet.create({
   modalidades: { flexDirection: 'row', gap: 8, marginVertical: 8 },
+  semanas:     { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
+  semanaTexto: { flex: 1, textAlign: 'center', fontFamily: fonts.label, fontSize: 15, color: colors.texto },
+  flecha:      { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, borderWidth: 1, borderColor: colors.bordeRealce },
   cargando:    { marginVertical: 24 },
   vacio:       { fontFamily: fonts.cuerpo, fontSize: 15, fontStyle: 'italic', color: colors.muted, paddingVertical: 8 },
   error:       { fontFamily: fonts.cuerpo, fontSize: 14, color: colors.rojoTexto, marginTop: 8 },

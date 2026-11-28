@@ -190,3 +190,101 @@ export function parsearSemana(raw: unknown): DiaSemana[] {
     return [{ fecha: o.fecha, reservable: o.reservable === true, abierto: h?.abierto !== false, slots }]
   })
 }
+
+// ─── Calendario anual de la gestora (P14) ─────────────────────────────────────
+// La gestora navega cualquier día (pasado o futuro); el socio, sólo su ventana.
+
+// Día anterior y siguiente. `dias` = la ventana del socio (null = sin límite).
+export function vecinosDia(fecha: string, dias: string[] | null): { anterior: string | null; siguiente: string | null } {
+  if (dias === null) return { anterior: sumarDias(fecha, -1), siguiente: sumarDias(fecha, 1) }
+  const i = dias.indexOf(fecha)
+  return {
+    anterior:  i > 0 ? dias[i - 1] : null,
+    siguiente: i >= 0 && i < dias.length - 1 ? dias[i + 1] : null,
+  }
+}
+
+// 1 = lunes … 7 = domingo (como tenis_horarios y tenis_bloques.dia_semana).
+export function diaIsoSemana(fecha: string): number {
+  const [y, m, d] = fecha.split('-').map(Number)
+  return ((new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7) + 1
+}
+
+// 'YYYY-MM' de una fecha 'YYYY-MM-DD'.
+export function mesDe(fecha: string): string {
+  return fecha.slice(0, 7)
+}
+
+export function sumarMeses(mes: string, n: number): string {
+  const [y, m] = mes.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7)
+}
+
+// Primer y último día del mes.
+export function rangoMes(mes: string): { desde: string; hasta: string } {
+  const desde = `${mes}-01`
+  return { desde, hasta: sumarDias(`${sumarMeses(mes, 1)}-01`, -1) }
+}
+
+// 'Noviembre 2026'.
+export function tituloMes(mes: string): string {
+  const [y, m] = mes.split('-').map(Number)
+  const nombre = MESES[m - 1] ?? ''
+  return `${nombre.charAt(0).toUpperCase()}${nombre.slice(1)} ${y}`
+}
+
+// Semanas del mes de lunes a domingo; los huecos antes del 1 y después del
+// último día van en null.
+export function semanasDelMes(mes: string): (string | null)[][] {
+  const { desde, hasta } = rangoMes(mes)
+  const celdas: (string | null)[] = Array.from({ length: diaIsoSemana(desde) - 1 }, () => null)
+  for (let f = desde; f <= hasta; f = sumarDias(f, 1)) celdas.push(f)
+  while (celdas.length % 7 !== 0) celdas.push(null)
+  return paginar(celdas, 7)
+}
+
+export interface ResumenDia {
+  reservas: number
+  bloques:  number
+  // false: ese día las canchas no abren (tenis_horarios).
+  abierto:  boolean
+}
+
+// tenis_resumen_mes → { 'YYYY-MM-DD': {reservas, bloques, abierto} }.
+export function parsearResumenMes(raw: unknown): Record<string, ResumenDia> {
+  const r: Record<string, ResumenDia> = {}
+  if (!Array.isArray(raw)) return r
+  for (const d of raw) {
+    if (!d || typeof d !== 'object') continue
+    const o = d as Record<string, unknown>
+    if (typeof o.fecha !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(o.fecha)) continue
+    r[o.fecha] = { reservas: num(o.reservas), bloques: num(o.bloques), abierto: o.abierto !== false }
+  }
+  return r
+}
+
+// Lo que dice un día del calendario: 'cerrado', 'sin reservas' o
+// '3 reservas, 1 bloque'. Sin datos (todavía cargando), vacío.
+export function textoResumenDia(d: ResumenDia | undefined): string {
+  if (!d) return ''
+  if (!d.abierto && d.reservas === 0 && d.bloques === 0) return 'cerrado'
+  const partes: string[] = []
+  if (d.reservas > 0) partes.push(d.reservas === 1 ? '1 reserva' : `${d.reservas} reservas`)
+  if (d.bloques > 0) partes.push(d.bloques === 1 ? '1 bloque' : `${d.bloques} bloques`)
+  if (!d.abierto) partes.unshift('cerrado')
+  return partes.length > 0 ? partes.join(', ') : 'sin reservas'
+}
+
+const MESES_CORTO = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+
+// '26 nov – 2 dic' (con el año del final si cambia de año).
+export function etiquetaSemana(desde: string, dias: number): string {
+  const corto = (f: string) => {
+    const [, m, d] = f.split('-').map(Number)
+    return `${d} ${MESES_CORTO[m - 1] ?? ''}`
+  }
+  if (dias <= 1) return corto(desde)
+  const hasta = sumarDias(desde, dias - 1)
+  const anio = hasta.slice(0, 4) !== desde.slice(0, 4) ? ` ${hasta.slice(0, 4)}` : ''
+  return `${corto(desde)} – ${corto(hasta)}${anio}`
+}
