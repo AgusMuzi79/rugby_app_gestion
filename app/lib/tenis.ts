@@ -8,7 +8,7 @@
 // fecha y la hora de un timestamptz se calculan con ese desfase fijo, igual
 // que `tenis_ahora()` en la base. No depende de la zona del teléfono.
 
-import { tenis } from '../constants/theme'
+import { tenis, tenisBloque } from '../constants/theme'
 import { SIN_CONEXION } from './errorFunction'
 import { SIN_PERMISO, mensajeError } from './mensajeError'
 import { formatMonto } from './formatoMonto'
@@ -146,12 +146,30 @@ export interface ItemGrilla {
   vigente_hasta?: string | null
   // El bloque es de todas las canchas (bloque_cancha_id null en tenis_grilla).
   bloque_todas?:  boolean
+  // Nombre y color (clave de PALETA_BLOQUE) del tipo de un bloque, de config.tipos_bloque
+  // (conTiposBloque). Sin ellos, estiloItem usa los estilos fijos de siempre.
+  tipo_nombre?:   string | null
+  tipo_color?:    string | null
+}
+
+// Un tipo de bloque (tenis_tipos_bloque): los 5 de sistema y los que crea la gestora.
+// `color` es la clave de PALETA_BLOQUE.
+export interface TipoBloqueDef {
+  clave:   string
+  nombre:  string
+  color:   string
+  sistema: boolean
+  activo:  boolean
+  orden:   number
 }
 
 export interface Disponibilidad {
   config:  TenisConfig
   canchas: Cancha[]
   items:   ItemGrilla[]
+  // Tipos de bloque (config.tipos_bloque, activos e inactivos); con un servidor anterior,
+  // los 5 de sistema.
+  tipos_bloque: TipoBloqueDef[]
   // Horario de ese día (tenis_horarios); null si el servidor no lo manda.
   horario:    HorarioFecha | null
   // false si el día se ve pero está fuera de la anticipación.
@@ -345,6 +363,8 @@ export function parsearItem(raw: unknown): ItemGrilla | null {
     vigente_desde: texto(raw.vigente_desde),
     vigente_hasta: texto(raw.vigente_hasta),
     bloque_todas:  'bloque_cancha_id' in raw ? raw.bloque_cancha_id === null : raw.cancha_id === null,
+    ...('tipo_nombre' in raw ? { tipo_nombre: texto(raw.tipo_nombre) } : {}),
+    ...('tipo_color' in raw ? { tipo_color: texto(raw.tipo_color) } : {}),
     jugadores:  Array.isArray(raw.jugadores)
       ? raw.jugadores.map(parsearJugadorGrilla).filter((j): j is JugadorGrilla => j !== null)
       : undefined,
@@ -356,14 +376,16 @@ export function parsearDisponibilidad(raw: unknown): Disponibilidad {
   const canchas = Array.isArray(r.canchas)
     ? r.canchas.filter(esObjeto).map(c => ({ id: texto(c.id) ?? '', nombre: texto(c.nombre) ?? '' })).filter(c => c.id)
     : []
-  const items = Array.isArray(r.items)
+  const cfg = esObjeto(r.config) ? r.config : {}
+  const tipos = parsearTiposBloque(cfg.tipos_bloque) ?? TIPOS_BLOQUE_DEFECTO
+  const items = conTiposBloque(Array.isArray(r.items)
     ? r.items.map(parsearItem).filter((i): i is ItemGrilla => i !== null)
-    : []
+    : [], tipos)
   const h = esObjeto(r.horario) ? r.horario : null
   const desde = h ? hhmm(h.desde, '') : ''
   const hasta = h ? hhmm(h.hasta, '') : ''
   return {
-    config: parsearConfig(r.config), canchas, items,
+    config: parsearConfig(r.config), canchas, items, tipos_bloque: tipos,
     horario: h && desde && hasta ? { desde, hasta, abierto: h.abierto !== false } : null,
     reservable: r.reservable !== false,
   }
@@ -817,21 +839,106 @@ const ESTILOS: Record<string, EstiloItem> = {
   en_suspenso:   { ...tenis.enSuspenso,    etiqueta: 'En suspenso' },
 }
 
-export function estiloItem(item: Pick<ItemGrilla, 'tipo'>): EstiloItem {
+// `tipo` de una reserva (tenis_tipo_reserva); cualquier otro es un bloque.
+const TIPOS_RESERVA = ['reserva_web', 'reserva_invitado', 'extension', 'reserva_telefonica']
+
+// Paleta de los tipos de bloque: clave guardada en tenis_tipos_bloque.color → colores. Las 5
+// primeras son las de los tipos de sistema; tenisBloque, las que elige la gestora.
+export const PALETA_BLOQUE: Record<string, { fondo: string; texto: string }> = {
+  coral: tenis.torneo,
+  verde: tenis.clase,
+  arena: tenis.entrenamiento,
+  perla: tenis.noDisponible,
+  hielo: tenis.enSuspenso,
+  ...tenisBloque,
+}
+
+// Los colores que se ofrecen al crear un tipo.
+export const COLORES_TIPO_NUEVO: string[] = Object.keys(tenisBloque)
+
+// Clave desconocida (o servidor anterior): gris neutro.
+export function colorBloque(clave: string | null | undefined): { fondo: string; texto: string } {
+  const c = (clave && PALETA_BLOQUE[clave]) || tenis.noDisponible
+  return { fondo: c.fondo, texto: c.texto }
+}
+
+// Los 5 tipos de sistema, como los siembra la migración 20261205000000. Se usan si el
+// servidor no manda config.tipos_bloque.
+export const TIPOS_BLOQUE_DEFECTO: TipoBloqueDef[] = [
+  { clave: 'torneo',        nombre: 'Torneo',            color: 'coral', sistema: true, activo: true, orden: 1 },
+  { clave: 'clase',         nombre: 'Clase / Escuelita', color: 'verde', sistema: true, activo: true, orden: 2 },
+  { clave: 'entrenamiento', nombre: 'Entrenamiento',     color: 'arena', sistema: true, activo: true, orden: 3 },
+  { clave: 'no_disponible', nombre: 'No disponible',     color: 'perla', sistema: true, activo: true, orden: 4 },
+  { clave: 'en_suspenso',   nombre: 'En suspenso',       color: 'hielo', sistema: true, activo: true, orden: 5 },
+]
+
+// Lista de tenis_tipos_bloque_listar / config.tipos_bloque. null si no es una lista
+// (servidor anterior): quien llama decide el valor por defecto.
+export function parsearTiposBloque(raw: unknown): TipoBloqueDef[] | null {
+  if (!Array.isArray(raw)) return null
+  return raw.filter(esObjeto).flatMap(t => {
+    const clave = texto(t.clave)
+    if (!clave) return []
+    return [{
+      clave,
+      nombre:  texto(t.nombre) ?? clave,
+      color:   texto(t.color) ?? '',
+      sistema: t.sistema === true,
+      activo:  t.activo !== false,
+      orden:   numero(t.orden),
+    }]
+  })
+}
+
+// "Academia Juan" → 'academia_juan', igual que tenis_slug() en la base (la clave de un tipo nuevo).
+export function slugTipoBloque(nombre: string): string {
+  const sinTildes = nombre.toLowerCase().replace(/[áàäâãéèëêíìïîóòöôõúùüûñç]/g, ch =>
+    'aaaaaeeeeiiiiooooouuuunc'['áàäâãéèëêíìïîóòöôõúùüûñç'.indexOf(ch)])
+  return sinTildes.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40).replace(/^_+|_+$/g, '')
+}
+
+// ¿Ya hay otro tipo con ese nombre? Mismo criterio que la base (tipo_duplicado).
+export function nombreTipoRepetido(nombre: string, tipos: TipoBloqueDef[], claveEditada?: string): boolean {
+  const slug = slugTipoBloque(nombre)
+  return tipos.some(t => t.clave !== claveEditada && (t.clave === slug || slugTipoBloque(t.nombre) === slug))
+}
+
+// Les pone a los bloques el nombre y el color de su tipo (si está en la lista).
+export function conTiposBloque(items: ItemGrilla[], tipos: TipoBloqueDef[]): ItemGrilla[] {
+  const porClave = new Map(tipos.map(t => [t.clave, t]))
+  return items.map(it => {
+    const t = esBloque(it) ? porClave.get(it.tipo) : undefined
+    return t ? { ...it, tipo_nombre: t.nombre, tipo_color: t.color } : it
+  })
+}
+
+export function estiloTipoBloque(t: Pick<TipoBloqueDef, 'nombre' | 'color'>): EstiloItem {
+  return { ...colorBloque(t.color), etiqueta: t.nombre }
+}
+
+export function estiloItem(item: Pick<ItemGrilla, 'tipo'> & Partial<Pick<ItemGrilla, 'tipo_nombre' | 'tipo_color'>>): EstiloItem {
+  if (esBloque(item) && (item.tipo_color || item.tipo_nombre)) {
+    return { ...colorBloque(item.tipo_color), etiqueta: item.tipo_nombre || ESTILOS[item.tipo]?.etiqueta || 'Bloque' }
+  }
   return ESTILOS[item.tipo] ?? ESTILOS.no_disponible
 }
 
-// Leyenda de la grilla, en el orden que el club ya conoce.
-export const LEYENDA_TENIS: EstiloItem[] = [
-  ESTILOS.reserva_web, ESTILOS.reserva_telefonica, ESTILOS.torneo, ESTILOS.clase,
-  ESTILOS.entrenamiento, ESTILOS.no_disponible, ESTILOS.en_suspenso,
-]
+// Leyenda de la grilla: las reservas y los tipos de bloque activos, en orden.
+export function leyendaTenis(tipos: TipoBloqueDef[] = TIPOS_BLOQUE_DEFECTO): EstiloItem[] {
+  return [
+    ESTILOS.reserva_web, ESTILOS.reserva_telefonica,
+    ...tipos.filter(t => t.activo).map(estiloTipoBloque),
+  ]
+}
 
+export const LEYENDA_TENIS: EstiloItem[] = leyendaTenis()
+
+// Claves de los tipos de sistema. Un bloque puede tener además cualquier tipo de la gestora.
 export const TIPOS_BLOQUE = ['clase', 'entrenamiento', 'torneo', 'no_disponible', 'en_suspenso'] as const
-export type TipoBloque = (typeof TIPOS_BLOQUE)[number]
+export type TipoBloque = string
 
 export function esBloque(item: Pick<ItemGrilla, 'tipo'>): boolean {
-  return (TIPOS_BLOQUE as readonly string[]).includes(item.tipo)
+  return !TIPOS_RESERVA.includes(item.tipo)
 }
 
 // ─── Reglas visibles ──────────────────────────────────────────────────────────
@@ -1095,6 +1202,12 @@ const MENSAJES: Record<string, string> = {
   infraccion_inexistente:  'Esa infracción ya no existe.',
   suspension_inexistente:  'Esa suspensión ya no está vigente.',
   extension_invalida:      'Revisá el horario de la extensión: tiene que terminar después del turno.',
+  tipo_bloque_invalido:    'Ese tipo de bloque ya no existe o está desactivado. Elegí otro.',
+  tipo_invalido:           'Revisá el tipo: un nombre de hasta 40 letras y un color.',
+  tipo_duplicado:          'Ya hay un tipo de bloque con ese nombre.',
+  tipo_inexistente:        'Ese tipo de bloque ya no existe.',
+  tipo_sistema:            'Los tipos fijos no se pueden cambiar ni borrar.',
+  tipo_en_uso:             'Hay bloques con ese tipo: desactivalo en vez de borrarlo.',
   hueco_invalido:          'Ese horario dejaría media hora libre que nadie puede usar. Elegí uno pegado a otra reserva.',
   // Sólo Edge Functions.
   limitado:                'Hubo muchos pedidos seguidos. Probá de nuevo en un rato.',

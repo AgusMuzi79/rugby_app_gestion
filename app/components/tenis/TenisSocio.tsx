@@ -126,6 +126,7 @@ export const TenisSocio = forwardRef<TenisSocioRef, { editarInicial?: string | n
         reservas={disp ? reservasPorCancha(disp.items, disp.canchas).total : null}
         canchas={base?.canchas.length ?? 0}
         cerrado={disp?.horario?.abierto === false}
+        tipos={base?.tipos_bloque}
         onCambiar={setFecha}
       />
       <Boton texto="PANTALLA COMPLETA" variante="secundario" onPress={() => setPantallaCompleta(true)} disabled={!disp} />

@@ -4,8 +4,9 @@ import { useAuthStore } from '@/stores/authStore'
 import { FEATURES } from '@/constants/features'
 import {
   esGestorTenis, parsearAjustesCobro, parsearCheckin, parsearComprobantes, parsearDisponibilidad, parsearResultadoReserva, parsearSanciones,
+  parsearTiposBloque,
   type AjusteCobro, type Checkin, type ComprobantePendiente, type Disponibilidad, type Infraccion, type JugadorEntrada, type Modalidad, type Suspension,
-  type ResultadoReserva, type TenisConfig, type TipoBloque,
+  type ResultadoReserva, type TenisConfig, type TipoBloque, type TipoBloqueDef,
 } from '@/lib/tenis'
 
 export type { AjusteCobro, Checkin, ComprobantePendiente, Infraccion, Suspension } from '@/lib/tenis'
@@ -166,6 +167,16 @@ export const accionesTenis = {
   ajusteResolver: (id: string) =>
     sinDatos(rpcTenis('tenis_cobro_ajuste_resolver', { p_id: id }, 'No se pudo marcar el ajuste.')),
 
+  // Tipos de bloque de la gestora (20261205000000). Sin clave crea uno; devuelve la clave.
+  tipoBloqueGuardar: async (t: { clave?: string; nombre: string; color: string; activo?: boolean }): Promise<ResultadoTenis<string>> => {
+    const r = await rpcTenis('tenis_tipo_bloque_guardar', { p: t }, 'No se pudo guardar el tipo. Probá de nuevo.')
+    if (!r.ok) return r
+    return ok(typeof r.data === 'string' ? r.data : t.clave ?? '')
+  },
+
+  tipoBloqueBorrar: (clave: string) =>
+    sinDatos(rpcTenis('tenis_tipo_bloque_borrar', { p_clave: clave }, 'No se pudo borrar el tipo. Probá de nuevo.')),
+
   extension: (canchaId: string, hasta: string, reservaOrigen: string) =>
     sinDatos(rpcTenis('tenis_extension', {
       p_cancha_id: canchaId, p_hasta: hasta, p_reserva_origen: reservaOrigen,
@@ -226,6 +237,25 @@ export function useSancionesTenis() {
 
   useEffect(() => { refetch() }, [refetch])
   return { ...datos, loading, error, refetch }
+}
+
+// ─── Tipos de bloque ──────────────────────────────────────────────────────────
+
+// La gestora ve también los inactivos (tenis_tipos_bloque_listar, 20261205000000).
+export function useTiposBloque() {
+  const [tipos,   setTipos]   = useState<TipoBloqueDef[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error,   setError]   = useState<string | null>(null)
+
+  const refetch = useCallback(async () => {
+    setLoading(true)
+    const r = await rpcTenis('tenis_tipos_bloque_listar', {}, ERROR_CARGA_TENIS)
+    if (r.ok) { setTipos(parsearTiposBloque(r.data) ?? []); setError(null) } else setError(r.mensaje)
+    setLoading(false)
+  }, [])
+
+  useEffect(() => { refetch() }, [refetch])
+  return { tipos, loading, error, refetch }
 }
 
 // ─── Check-in del canchero ────────────────────────────────────────────────────
