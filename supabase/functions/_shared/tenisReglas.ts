@@ -442,6 +442,12 @@ const MOTIVOS: Record<string, string> = {
   infraccion_inexistente: 'Esa infracción ya no existe.',
   suspension_inexistente: 'Esa suspensión ya no está vigente.',
   extension_invalida: 'Revisá el horario de la extensión.',
+  tipo_bloque_invalido: 'Ese tipo de bloque ya no existe o está desactivado. Elegí otro.',
+  tipo_invalido: 'Revisá el tipo: un nombre de hasta 40 letras y un color.',
+  tipo_duplicado: 'Ya hay un tipo de bloque con ese nombre.',
+  tipo_inexistente: 'Ese tipo de bloque ya no existe.',
+  tipo_sistema: 'Los tipos fijos no se pueden cambiar ni borrar.',
+  tipo_en_uso: 'Hay bloques con ese tipo: desactivalo en vez de borrarlo.',
   hueco_invalido: 'Ese horario dejaría un hueco de menos de una hora en la cancha. Elegí uno pegado a otro turno o con al menos una hora libre.',
   // Sólo Edge Functions.
   limitado: 'Hiciste muchos pedidos seguidos. Probá de nuevo en un rato.',
@@ -896,7 +902,10 @@ export function normalizarComentario(x: unknown): { ok: true; comentario: string
 
 // ─── Bloqueo puntual (tenis-gestion bloqueo-puntual) ──────────────────────────
 
-export const TIPOS_BLOQUE = ['clase', 'entrenamiento', 'torneo', 'no_disponible', 'en_suspenso'] as const
+// Block type key (tenis_tipos_bloque.clave): the 5 system types plus the manager's own. Only the
+// shape is checked here; the database rejects a type that does not exist or is inactive
+// (tipo_bloque_invalido).
+const TIPO_BLOQUE_RE = /^[a-z0-9_]{1,40}$/
 
 export interface BloqueoPuntualBody {
   /** Bloque puntual a editar; null = crear uno nuevo. */
@@ -905,7 +914,7 @@ export interface BloqueoPuntualBody {
   canchaId: string | null
   desde: Date
   hasta: Date
-  tipo: (typeof TIPOS_BLOQUE)[number]
+  tipo: string
   titulo: string
 }
 
@@ -918,7 +927,7 @@ export function parsearBloqueoPuntual(body: Record<string, unknown>): BloqueoPun
   const desde = new Date(typeof body.desde === 'string' ? body.desde : '')
   const hasta = new Date(typeof body.hasta === 'string' ? body.hasta : '')
   if (Number.isNaN(desde.getTime()) || Number.isNaN(hasta.getTime()) || hasta <= desde) return null
-  const tipo = TIPOS_BLOQUE.find((t) => t === body.tipo)
+  const tipo = typeof body.tipo === 'string' && TIPO_BLOQUE_RE.test(body.tipo) ? body.tipo : null
   if (!tipo) return null
   const titulo = typeof body.titulo === 'string' ? body.titulo.trim().slice(0, 80) : ''
   if (!titulo) return null
