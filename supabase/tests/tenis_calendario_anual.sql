@@ -1,4 +1,4 @@
--- Pruebas de la migración 20261205000000_tenis_calendario_anual: la gestora (y el canchero)
+-- Pruebas de la migración 20261207000000_tenis_calendario_anual: la gestora (y el canchero)
 -- miran todo el año. tenis_resumen_mes(p_desde, p_hasta) da, por día, cuántas reservas vivas y
 -- cuántos bloques hay y si las canchas abren; la vista semanal no tiene ventana para el staff.
 --
@@ -156,7 +156,7 @@ insert into socio_servicios values
 \ir ../migrations/20261201000000_tenis_aviso_cancelacion_tardia.sql
 \ir ../migrations/20261202000000_tenis_checkin_turnos_carnet.sql
 \ir ../migrations/20261203000000_tenis_editar_bloques.sql
-\ir ../migrations/20261205000000_tenis_calendario_anual.sql
+\ir ../migrations/20261207000000_tenis_calendario_anual.sql
 
 -- ─── Utilidades de prueba ─────────────────────────────────────────────────────
 
