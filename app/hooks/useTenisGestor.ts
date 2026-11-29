@@ -11,6 +11,7 @@ import {
 
 export type { AjusteCobro, Checkin, ComprobantePendiente, Infraccion, Suspension } from '@/lib/tenis'
 import type { BloqueEditable } from '@/lib/tenisGestion'
+import { parsearResumenMes, rangoMes, type ResumenDia } from '@/lib/tenisGrilla'
 import { ERROR_CARGA_TENIS, gestionTenis, rpcTenis, type ResultadoTenis } from './useTenisRpc'
 
 // Gestión de canchas de tenis (pestaña Canchas de Subcomisión) y lo que
@@ -68,6 +69,32 @@ export function useTenisGrilla(fecha: string) {
   }, [refetch])
 
   return { grilla, loading, error, refetch }
+}
+
+// ─── Resumen del mes (calendario "ELEGIR FECHA") ──────────────────────────────
+
+// Por día del mes ('YYYY-MM'): reservas vivas, bloques y si abre
+// (`tenis_resumen_mes`, sólo staff). Sólo vale la respuesta del último pedido.
+export function useTenisResumenMes(mes: string) {
+  const [resumen, setResumen] = useState<{ mes: string; dias: Record<string, ResumenDia> } | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error,   setError]   = useState<string | null>(null)
+  const pedido = useRef(0)
+
+  const refetch = useCallback(async () => {
+    const n = ++pedido.current
+    setLoading(true)
+    const { desde, hasta } = rangoMes(mes)
+    const r = await rpcTenis('tenis_resumen_mes', { p_desde: desde, p_hasta: hasta }, ERROR_CARGA_TENIS)
+    if (n !== pedido.current) return
+    if (r.ok) { setResumen({ mes, dias: parsearResumenMes(r.data) }); setError(null) } else setError(r.mensaje)
+    setLoading(false)
+  }, [mes])
+
+  useEffect(() => { refetch() }, [refetch])
+
+  // Los números de otro mes no se muestran mientras carga el nuevo.
+  return { resumen: resumen?.mes === mes ? resumen.dias : null, loading, error, refetch }
 }
 
 // ─── Acciones ─────────────────────────────────────────────────────────────────

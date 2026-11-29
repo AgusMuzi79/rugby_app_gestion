@@ -3,15 +3,16 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
 import { Feather } from '@expo/vector-icons'
 import { colors, fonts } from '@/constants/theme'
 import { fechaArgentina, leyendaTenis, type TipoBloqueDef } from '@/lib/tenis'
-import { fechaLarga } from '@/lib/tenisGrilla'
+import { fechaLarga, vecinosDia } from '@/lib/tenisGrilla'
 
 // Barra de arriba de la grilla: día anterior / siguiente, "Hoy",
 // la fecha larga, "N reservas · 8 canchas" y los colores (se despliegan).
-// `dias` = los días que se pueden mirar, en orden. `cerrado`: ese día las
-// canchas no abren (tenis_horarios).
+// `dias` = los días que se pueden mirar, en orden (null = sin límite: la
+// gestora navega todo el año). `cerrado`: ese día las canchas no abren
+// (tenis_horarios).
 
 export function NavegadorDia({ dias, fecha, ahoraMs, reservas, canchas, cerrado = false, tipos, onCambiar }: {
-  dias:      string[]
+  dias:      string[] | null
   fecha:     string
   ahoraMs:   number
   reservas:  number | null
@@ -22,9 +23,7 @@ export function NavegadorDia({ dias, fecha, ahoraMs, reservas, canchas, cerrado 
   onCambiar: (fecha: string) => void
 }) {
   const [colores, setColores] = useState(false)
-  const i = dias.indexOf(fecha)
-  const anterior = i > 0 ? dias[i - 1] : null
-  const siguiente = i >= 0 && i < dias.length - 1 ? dias[i + 1] : null
+  const { anterior, siguiente } = vecinosDia(fecha, dias)
   const hoy = fechaArgentina(ahoraMs)
 
   return (
@@ -43,7 +42,7 @@ export function NavegadorDia({ dias, fecha, ahoraMs, reservas, canchas, cerrado 
         <TouchableOpacity
           style={[s.boton, fecha === hoy && s.deshabilitado]}
           onPress={() => onCambiar(hoy)}
-          disabled={fecha === hoy || !dias.includes(hoy)}
+          disabled={fecha === hoy || (dias !== null && !dias.includes(hoy))}
           accessibilityRole="button"
           accessibilityLabel="Ir a hoy"
         >

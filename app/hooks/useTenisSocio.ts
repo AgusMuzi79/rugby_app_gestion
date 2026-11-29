@@ -138,7 +138,8 @@ export function useMisReservasTenis(activo: boolean) {
 // canchas tienen lugar para un turno de esa modalidad. La usan el socio y el
 // gestor.
 export function useTenisSemana(desde: string, dias: number, modalidad: Modalidad) {
-  const [semana,  setSemana]  = useState<DiaSemana[] | null>(null)
+  // Guardada con su `desde`: al pasar de semana (gestora) no se muestra la anterior.
+  const [semana,  setSemana]  = useState<{ desde: string; dias: DiaSemana[] } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error,   setError]   = useState<string | null>(null)
   const pedido = useRef(0)
@@ -148,13 +149,13 @@ export function useTenisSemana(desde: string, dias: number, modalidad: Modalidad
     setLoading(true)
     const r = await rpcTenis('tenis_disponibilidad_semana', { p_desde: desde, p_dias: dias, p_modalidad: modalidad }, ERROR_CARGA_TENIS)
     if (n !== pedido.current) return
-    if (r.ok) { setSemana(parsearSemana(r.data)); setError(null) } else setError(r.mensaje)
+    if (r.ok) { setSemana({ desde, dias: parsearSemana(r.data) }); setError(null) } else setError(r.mensaje)
     setLoading(false)
   }, [desde, dias, modalidad])
 
   useEffect(() => { refetch() }, [refetch])
 
-  return { semana, loading, error, refetch }
+  return { semana: semana?.desde === desde ? semana.dias : null, loading, error, refetch }
 }
 
 // Precio de una reserva antes de confirmarla (`tenis_cotizar`, no escribe
