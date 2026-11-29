@@ -360,8 +360,9 @@ select pg_temp.espera(pg_temp.err(format($$select tenis_bloqueo_puntual_editar(%
 select pg_temp.espera(pg_temp.err(format($$select tenis_bloqueo_puntual_editar(%L, null,
   pg_temp.t('2026-11-22 10:00'), pg_temp.t('2026-11-23 11:00'), 'clase', 'X')$$, pg_temp.bloque('puntual'))),
   'bloque_invalido', 'más de un día');
-select pg_temp.espera(pg_temp.err(format($$select tenis_bloqueo_puntual_editar(%L, null,
-  pg_temp.t('2026-11-22 10:00'), pg_temp.t('2026-11-22 11:00'), 'raro', 'X')$$, pg_temp.bloque('puntual'))),
+-- From 20261205 (manager-defined types) an unknown type answers tipo_bloque_invalido.
+select pg_temp.espera(replace(pg_temp.err(format($$select tenis_bloqueo_puntual_editar(%L, null,
+  pg_temp.t('2026-11-22 10:00'), pg_temp.t('2026-11-22 11:00'), 'raro', 'X')$$, pg_temp.bloque('puntual'))), 'tipo_bloque_invalido', 'bloque_invalido'),
   'bloque_invalido', 'tipo inválido');
 select pg_temp.espera(pg_temp.err(format($$select tenis_bloqueo_puntual_editar(%L, gen_random_uuid(),
   pg_temp.t('2026-11-22 10:00'), pg_temp.t('2026-11-22 11:00'), 'clase', 'X')$$, pg_temp.bloque('puntual'))),

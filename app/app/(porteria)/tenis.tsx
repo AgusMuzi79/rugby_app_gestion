@@ -408,7 +408,7 @@ export default function TenisCancheroScreen() {
             <ErrorCarga mensaje={error} onReintentar={recargar} />
           ) : grilla ? (
             <>
-              <Leyenda />
+              <Leyenda tipos={grilla?.tipos_bloque} />
               <Boton texto="PANTALLA COMPLETA" variante="secundario" onPress={() => setPantallaCompleta(true)} />
               <GrillaCanchas
                 fecha={hoy}

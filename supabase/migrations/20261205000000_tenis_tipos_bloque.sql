@@ -33,7 +33,10 @@
 -- ─── Tabla ────────────────────────────────────────────────────────────────────
 
 create table if not exists tenis_tipos_bloque (
-  clave      text        primary key check (clave ~ '^[a-z0-9_]{1,40}$'),
+  -- The booking kinds of the grid (reserva_web, reserva_invitado, extension,
+  -- reserva_telefonica) can't be block types: the app tells them apart by key.
+  clave      text        primary key check (clave ~ '^[a-z0-9_]{1,40}$'
+                           and clave not in ('reserva_web', 'reserva_invitado', 'extension', 'reserva_telefonica')),
   nombre     text        not null check (length(btrim(nombre)) between 1 and 40),
   color      text        not null check (color in (
                -- tipos de sistema

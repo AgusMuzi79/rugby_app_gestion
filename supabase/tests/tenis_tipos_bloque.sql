@@ -325,6 +325,10 @@ select pg_temp.espera(pg_temp.err($$select tenis_tipo_bloque_guardar('{"nombre":
   'tipo_duplicado', 'mismo nombre (otra capitalización) → tipo_duplicado');
 select pg_temp.espera(pg_temp.err($$select tenis_tipo_bloque_guardar('{"nombre": "Torneo", "color": "azul"}')$$),
   'tipo_duplicado', 'el nombre de un tipo de sistema → tipo_duplicado');
+select pg_temp.espera(pg_temp.err($$select tenis_tipo_bloque_guardar('{"nombre": "Reserva web", "color": "azul"}')$$),
+  'tipo_invalido', 'una clave de tipo de reserva (reserva_web) → tipo_invalido');
+select pg_temp.espera(pg_temp.err($$select tenis_tipo_bloque_guardar('{"nombre": "Extensión", "color": "azul"}')$$),
+  'tipo_invalido', 'una clave de tipo de reserva (extension) → tipo_invalido');
 select pg_temp.espera(pg_temp.err($$select tenis_tipo_bloque_guardar('{"nombre": "Otro", "color": "fucsia"}')$$),
   'tipo_invalido', 'color fuera de la paleta → tipo_invalido');
 select pg_temp.espera(pg_temp.err($$select tenis_tipo_bloque_guardar('{"nombre": "Otro"}')$$),
