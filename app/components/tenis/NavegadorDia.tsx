@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
 import { Feather } from '@expo/vector-icons'
 import { colors, fonts } from '@/constants/theme'
-import { LEYENDA_TENIS, fechaArgentina } from '@/lib/tenis'
+import { fechaArgentina, leyendaTenis, type TipoBloqueDef } from '@/lib/tenis'
 import { fechaLarga } from '@/lib/tenisGrilla'
 
 // Barra de arriba de la grilla: día anterior / siguiente, "Hoy",
@@ -10,13 +10,15 @@ import { fechaLarga } from '@/lib/tenisGrilla'
 // `dias` = los días que se pueden mirar, en orden. `cerrado`: ese día las
 // canchas no abren (tenis_horarios).
 
-export function NavegadorDia({ dias, fecha, ahoraMs, reservas, canchas, cerrado = false, onCambiar }: {
+export function NavegadorDia({ dias, fecha, ahoraMs, reservas, canchas, cerrado = false, tipos, onCambiar }: {
   dias:      string[]
   fecha:     string
   ahoraMs:   number
   reservas:  number | null
   canchas:   number
   cerrado?:  boolean
+  // Tipos de bloque para la leyenda (config.tipos_bloque); sin ellos, los 5 de siempre.
+  tipos?:    TipoBloqueDef[]
   onCambiar: (fecha: string) => void
 }) {
   const [colores, setColores] = useState(false)
@@ -58,7 +60,7 @@ export function NavegadorDia({ dias, fecha, ahoraMs, reservas, canchas, cerrado 
       </View>
       {colores && (
         <View style={s.leyenda}>
-          {LEYENDA_TENIS.map(l => (
+          {leyendaTenis(tipos).map(l => (
             <View key={l.etiqueta} style={[s.leyendaItem, { backgroundColor: l.fondo }]}>
               <Text style={[s.leyendaTexto, { color: l.texto }]}>{l.etiqueta}</Text>
             </View>

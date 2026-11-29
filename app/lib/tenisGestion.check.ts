@@ -278,9 +278,12 @@ caso('editar bloque desde la grilla: fijo y puntual', () => {
   assert.equal(p.hora_hasta, '16:30')
   // Bloque de todas las canchas: se edita entero (cancha null).
   assert.equal(bloqueDesdeItem({ ...puntual, bloque_todas: true }, '2026-11-21').cancha_id, null)
-  // Tipo desconocido: cae en el de cada modo.
-  assert.equal(bloqueDesdeItem({ ...puntual, tipo: 'raro' }, '2026-11-21').tipo, 'no_disponible')
-  assert.equal(bloqueDesdeItem({ ...fijo, tipo: 'raro' }, '2026-11-21').tipo, 'clase')
+  // A type outside the 5 system ones is a manager-defined type (20261205000000): it is kept.
+  assert.equal(bloqueDesdeItem({ ...puntual, tipo: 'academia_juan' }, '2026-11-21').tipo, 'academia_juan')
+  assert.equal(bloqueDesdeItem({ ...fijo, tipo: 'academia_juan' }, '2026-11-21').tipo, 'academia_juan')
+  // Not a block (a reservation type): falls back to each mode's default.
+  assert.equal(bloqueDesdeItem({ ...puntual, tipo: 'reserva_web' }, '2026-11-21').tipo, 'no_disponible')
+  assert.equal(bloqueDesdeItem({ ...fijo, tipo: 'reserva_web' }, '2026-11-21').tipo, 'clase')
   // Sin título: vacío para que la gestora lo complete.
   assert.equal(bloqueDesdeItem({ ...puntual, titulo: null }, '2026-11-21').titulo, '')
 })

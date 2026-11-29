@@ -4,7 +4,7 @@
 // Los RPC son de la migración 20261128000000: se parsean de forma tolerante.
 
 import {
-  TIPOS_BLOQUE, diaSemanaIso, esFechaValida, esHoraValida, etiquetaDiaCorta, fechaArgentina, horaArgentina, minutosDeHora,
+  diaSemanaIso, esBloque, esFechaValida, esHoraValida, etiquetaDiaCorta, fechaArgentina, horaArgentina, minutosDeHora,
   type HorarioDia, type ItemGrilla, type TipoBloque,
 } from './tenis'
 
@@ -496,9 +496,7 @@ export function bloqueDesdeItem(item: ItemGrilla, fecha: string): BloqueEditable
     id:            item.bloque_id ?? undefined,
     // La grilla repite un bloque de todas las canchas en cada una: se edita el bloque entero.
     cancha_id:     item.bloque_todas ? null : item.cancha_id,
-    tipo:          (TIPOS_BLOQUE as readonly string[]).includes(item.tipo)
-                     ? item.tipo as TipoBloque
-                     : modo === 'fijo' ? 'clase' : 'no_disponible',
+    tipo:          esBloque(item) && item.tipo ? item.tipo : modo === 'fijo' ? 'clase' : 'no_disponible',
     titulo:        item.titulo ?? '',
     dia_semana:    item.dia_semana ?? diaSemanaIso(fecha),
     fecha:         modo === 'puntual' ? fechaArgentina(item.inicio) : null,

@@ -3,7 +3,7 @@
 // Sale con código distinto de 0 si algo falla.
 
 import assert from 'node:assert/strict'
-import { tenis } from '../constants/theme'
+import { tenis, tenisBloque } from '../constants/theme'
 import { CONTRASTE_TEXTO_AA, contraste } from './contraste'
 import {
   AVISO_SANCIONES,
@@ -47,7 +47,19 @@ import {
   validarInvitado,
   validarRangoHorario, normalizarHora,
   verTabAgenda,
+  COLORES_TIPO_NUEVO,
+  LEYENDA_TENIS,
+  PALETA_BLOQUE,
+  TIPOS_BLOQUE_DEFECTO,
+  colorBloque,
+  conTiposBloque,
+  estiloTipoBloque,
+  leyendaTenis,
+  nombreTipoRepetido,
+  parsearTiposBloque,
+  slugTipoBloque,
   type ItemGrilla,
+  type TipoBloqueDef,
 } from './tenis'
 
 let casos = 0
@@ -349,6 +361,8 @@ const CODIGOS_CONTRATO = [
   'novedad_ya_enviada', 'novedad_en_curso', 'reporte_invalido', 'rango_invalido',
   // 20261130000000_tenis_sin_turnos_seguidos.
   'turno_seguido',
+  // 20261205000000_tenis_tipos_bloque.
+  'tipo_bloque_invalido', 'tipo_invalido', 'tipo_duplicado', 'tipo_inexistente', 'tipo_sistema', 'tipo_en_uso',
 ]
 
 caso('cada código de la base y de las funciones tiene mensaje propio', () => {
@@ -715,6 +729,105 @@ caso('ajustes de cobro: devolver o cobrar, tolerante a basura', () => {
 
 caso('reintentar: la reserva cambió mientras se editaba', () => {
   assert.match(mensajeErrorTenis({ code: 'P0001', message: 'reintentar' }, 'x'), /Probá de nuevo/)
+})
+
+// ─── Tipos de bloque de la gestora (20261205000000_tenis_tipos_bloque) ───────
+
+const ESCUELITA: TipoBloqueDef = { clave: 'escuelita', nombre: 'Escuelita', color: 'rosa', sistema: false, activo: true, orden: 6 }
+const VIEJO: TipoBloqueDef = { clave: 'academia_vieja', nombre: 'Academia vieja', color: 'marron', sistema: false, activo: false, orden: 7 }
+
+caso('paleta de tipos: 10 colores para tipos nuevos, todos con texto AA, sin pisar los de sistema', () => {
+  assert.equal(COLORES_TIPO_NUEVO.length, 10)
+  assert.deepEqual(COLORES_TIPO_NUEVO, Object.keys(tenisBloque))
+  for (const [clave, t] of Object.entries(tenisBloque)) {
+    const r = contraste(t.fondo, t.texto)
+    assert.ok(r >= CONTRASTE_TEXTO_AA, `${clave}: ${r.toFixed(2)}`)
+  }
+  for (const [clave, t] of Object.entries(PALETA_BLOQUE)) {
+    assert.ok(contraste(t.fondo, t.texto) >= CONTRASTE_TEXTO_AA, clave)
+  }
+  // Each manager color is distinct from the system and reservation colors.
+  const fijos = new Set<string>(Object.values(tenis).map(t => t.fondo))
+  for (const t of Object.values(tenisBloque)) assert.ok(!fijos.has(t.fondo), t.fondo)
+  // The 5 system keys stored in the database map to the grid tokens they always had.
+  assert.equal(colorBloque('coral').fondo, tenis.torneo.fondo)
+  assert.equal(colorBloque('verde').fondo, tenis.clase.fondo)
+  assert.equal(colorBloque('arena').fondo, tenis.entrenamiento.fondo)
+  assert.equal(colorBloque('perla').fondo, tenis.noDisponible.fondo)
+  assert.equal(colorBloque('hielo').fondo, tenis.enSuspenso.fondo)
+  assert.equal(colorBloque('rosa').fondo, tenisBloque.rosa.fondo)
+  // Unknown or missing key: neutral.
+  assert.deepEqual(colorBloque('fucsia'), { fondo: tenis.noDisponible.fondo, texto: tenis.noDisponible.texto })
+  assert.deepEqual(colorBloque(null), colorBloque('fucsia'))
+})
+
+caso('slug del nombre: igual al de la base (tenis_slug)', () => {
+  assert.equal(slugTipoBloque(' Academia  Juan Pérez! '), 'academia_juan_perez')
+  assert.equal(slugTipoBloque('Ñandú 2º'), 'nandu_2')
+  assert.equal(slugTipoBloque('¡¡!!'), '')
+  assert.equal(slugTipoBloque('ab '.repeat(30)).length, 40)
+  assert.equal(slugTipoBloque('Clase / Escuelita'), 'clase_escuelita')
+})
+
+caso('nombre repetido: contra la clave o el nombre de otro tipo, sin contarse a sí mismo', () => {
+  const tipos = [...TIPOS_BLOQUE_DEFECTO, ESCUELITA]
+  assert.equal(nombreTipoRepetido('ESCUELITA', tipos), true)
+  assert.equal(nombreTipoRepetido('torneo', tipos), true)
+  assert.equal(nombreTipoRepetido('Clase / escuelita', tipos), true)
+  assert.equal(nombreTipoRepetido('Academia', tipos), false)
+  assert.equal(nombreTipoRepetido('Escuelita', tipos, 'escuelita'), false)
+})
+
+caso('tipos de bloque: parser tolerante; sin lista (servidor anterior) = null', () => {
+  const t = parsearTiposBloque([
+    { clave: 'torneo', nombre: 'Torneo', color: 'coral', sistema: true, activo: true, orden: 1 },
+    { clave: 'escuelita', nombre: 'Escuelita', color: 'rosa', sistema: false, activo: false, orden: '6' },
+    { clave: '', nombre: 'Sin clave' }, { nombre: 'x' }, 'basura', null,
+  ])
+  assert.deepEqual(t, [
+    { clave: 'torneo', nombre: 'Torneo', color: 'coral', sistema: true, activo: true, orden: 1 },
+    { clave: 'escuelita', nombre: 'Escuelita', color: 'rosa', sistema: false, activo: false, orden: 6 },
+  ])
+  assert.equal(parsearTiposBloque(undefined), null)
+  assert.equal(parsearTiposBloque({}), null)
+  assert.deepEqual(TIPOS_BLOQUE_DEFECTO.map(x => x.clave), ['torneo', 'clase', 'entrenamiento', 'no_disponible', 'en_suspenso'])
+})
+
+caso('estilo de un bloque con tipo de la gestora: color y nombre del tipo', () => {
+  const [b, r] = conTiposBloque([item({ tipo: 'escuelita', bloque_id: 'b1' }), item({ tipo: 'reserva_web' })], [ESCUELITA])
+  assert.equal(b.tipo_nombre, 'Escuelita')
+  assert.equal(b.tipo_color, 'rosa')
+  assert.equal(r.tipo_nombre, undefined)
+  assert.equal(esBloque(b), true)
+  assert.deepEqual(estiloItem(b), { fondo: tenisBloque.rosa.fondo, texto: tenisBloque.rosa.texto, etiqueta: 'Escuelita' })
+  // A type the app does not know and the server did not describe: a neutral block.
+  assert.equal(esBloque(item({ tipo: 'algo_nuevo' })), true)
+  assert.equal(estiloItem(item({ tipo: 'algo_nuevo' })).etiqueta, 'No disponible')
+  // System types look the same with or without the list.
+  const [c] = conTiposBloque([item({ tipo: 'clase' })], TIPOS_BLOQUE_DEFECTO)
+  assert.deepEqual(estiloItem(c), estiloItem(item({ tipo: 'clase' })))
+  assert.deepEqual(estiloTipoBloque(ESCUELITA), { fondo: tenisBloque.rosa.fondo, texto: tenisBloque.rosa.texto, etiqueta: 'Escuelita' })
+})
+
+caso('disponibilidad: config.tipos_bloque colorea los bloques; sin lista usa los 5 de siempre', () => {
+  const d = parsearDisponibilidad({
+    config: { tipos_bloque: [...TIPOS_BLOQUE_DEFECTO, ESCUELITA] },
+    items: [{ cancha_id: 'c1', inicio: `${FECHA}T09:00:00-03:00`, fin: `${FECHA}T10:00:00-03:00`, tipo: 'escuelita', bloque_id: 'b1' }],
+  })
+  assert.equal(d.tipos_bloque.length, 6)
+  assert.equal(estiloItem(d.items[0]).fondo, tenisBloque.rosa.fondo)
+  assert.equal(estiloItem(d.items[0]).etiqueta, 'Escuelita')
+  const viejo = parsearDisponibilidad({ items: [] })
+  assert.deepEqual(viejo.tipos_bloque, TIPOS_BLOQUE_DEFECTO)
+})
+
+caso('leyenda: reservas + tipos activos (sistema y de la gestora), sin los inactivos', () => {
+  assert.deepEqual(leyendaTenis(), LEYENDA_TENIS)
+  assert.deepEqual(LEYENDA_TENIS.map(l => l.etiqueta),
+    ['Reserva web', 'Reserva telefónica', 'Torneo', 'Clase / Escuelita', 'Entrenamiento', 'No disponible', 'En suspenso'])
+  const l = leyendaTenis([...TIPOS_BLOQUE_DEFECTO, ESCUELITA, VIEJO])
+  assert.deepEqual(l.map(x => x.etiqueta).slice(-2), ['En suspenso', 'Escuelita'])
+  assert.equal(l[l.length - 1].fondo, tenisBloque.rosa.fondo)
 })
 
 console.log(`\n${casos} casos ok`)

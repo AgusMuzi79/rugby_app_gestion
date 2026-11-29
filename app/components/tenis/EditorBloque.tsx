@@ -1,11 +1,11 @@
 import { useRef, useState } from 'react'
-import { Modal, ScrollView, View, Text, TextInput, KeyboardAvoidingView, Platform, Alert } from 'react-native'
+import { Modal, ScrollView, View, Text, TextInput, TouchableOpacity, KeyboardAvoidingView, Platform, Alert, StyleSheet } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { colors } from '@/constants/theme'
-import { accionesTenis } from '@/hooks/useTenisGestor'
+import { colors, fonts } from '@/constants/theme'
+import { accionesTenis, useTiposBloque } from '@/hooks/useTenisGestor'
 import {
-  TIPOS_BLOQUE, diaSemanaIso, esFechaValida, estiloItem, isoArgentina, normalizarHora, validarRangoHorario,
-  type Cancha, type TipoBloque,
+  TIPOS_BLOQUE_DEFECTO, diaSemanaIso, esFechaValida, estiloTipoBloque, isoArgentina, normalizarHora, validarRangoHorario,
+  type Cancha, type TipoBloque, type TipoBloqueDef,
 } from '@/lib/tenis'
 import {
   canchasDestino, resumenBloques, type BloqueEditable, type ModoBloque, type ResultadoBloque,
@@ -25,10 +25,12 @@ const DIAS = ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB', 'DOM']
 export type { ModoBloque }
 export { bloqueDesdeItem, modoBloqueItem } from '@/lib/tenisGestion'
 
-export function EditorBloque({ modo, fecha, canchas, inicial, canchaInicial = null, horaInicial, onCerrar, onGuardado }: {
+export function EditorBloque({ modo, fecha, canchas, tipos = TIPOS_BLOQUE_DEFECTO, inicial, canchaInicial = null, horaInicial, onCerrar, onGuardado }: {
   modo:       ModoBloque
   fecha:      string
   canchas:    Cancha[]
+  // Tipos de bloque (config.tipos_bloque): se eligen los activos, más el que ya tiene el bloque.
+  tipos?:     TipoBloqueDef[]
   inicial?:   BloqueEditable
   // Celda libre tocada en la grilla (bloqueo puntual desde ahí).
   canchaInicial?: string | null
@@ -58,6 +60,15 @@ export function EditorBloque({ modo, fecha, canchas, inicial, canchaInicial = nu
   function tocarCancha(id: string | null) {
     if (id === null || editando) { setElegidas(id ? [id] : []); return }
     setElegidas(e => (e.includes(id) ? e.filter(x => x !== id) : [...e, id]))
+  }
+
+  // Fresh list (a type created in Reglas shows up without reloading the grid); while it loads,
+  // or if the server does not have it yet, the grid's list.
+  const remotos = useTiposBloque().tipos
+  // Activos, y el tipo actual aunque esté desactivado (se puede guardar sin cambiarlo).
+  const opcionesTipo = (remotos.length ? remotos : tipos).filter(t => t.activo || t.clave === inicial?.tipo)
+  if (inicial?.tipo && !opcionesTipo.some(t => t.clave === inicial.tipo)) {
+    opcionesTipo.push({ clave: inicial.tipo, nombre: inicial.tipo, color: '', sistema: false, activo: false, orden: 0 })
   }
 
   const destinos = canchasDestino(elegidas, canchas)
@@ -145,8 +156,8 @@ export function EditorBloque({ modo, fecha, canchas, inicial, canchaInicial = nu
           <ScrollView contentContainerStyle={estilosTenis.sheetCuerpo} keyboardShouldPersistTaps="handled">
             <Text style={estilosTenis.label}>TIPO</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={estilosTenis.filaScroll}>
-              {TIPOS_BLOQUE.map(t => (
-                <Chip key={t} texto={estiloItem({ tipo: t }).etiqueta.toUpperCase()} activo={t === tipo} onPress={() => setTipo(t)} />
+              {opcionesTipo.map(t => (
+                <ChipTipo key={t.clave} tipo={t} activo={t.clave === tipo} onPress={() => setTipo(t.clave)} />
               ))}
             </ScrollView>
 
@@ -203,3 +214,29 @@ export function EditorBloque({ modo, fecha, canchas, inicial, canchaInicial = nu
     </Modal>
   )
 }
+
+// Chip de un tipo de bloque con su color (el mismo que en la grilla).
+function ChipTipo({ tipo, activo, onPress }: { tipo: TipoBloqueDef; activo: boolean; onPress: () => void }) {
+  const est = estiloTipoBloque(tipo)
+  return (
+    <TouchableOpacity
+      style={[s.chip, activo && s.chipActivo]}
+      onPress={onPress}
+      activeOpacity={0.75}
+      accessibilityRole="button"
+      accessibilityState={{ selected: activo }}
+      accessibilityLabel={`Tipo ${tipo.nombre}${tipo.activo ? '' : ' (desactivado)'}`}
+    >
+      <View style={[s.punto, { backgroundColor: est.fondo }]} />
+      <Text style={[s.chipTexto, activo && s.chipTextoActivo]}>{est.etiqueta.toUpperCase()}</Text>
+    </TouchableOpacity>
+  )
+}
+
+const s = StyleSheet.create({
+  chip:            { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, borderRadius: 20, borderWidth: 1, borderColor: colors.bordeRealce, backgroundColor: colors.card },
+  chipActivo:      { backgroundColor: colors.oro, borderColor: colors.oro },
+  chipTexto:       { fontFamily: fonts.label, fontSize: 13, letterSpacing: 1, color: colors.texto },
+  chipTextoActivo: { color: colors.sobreOro },
+  punto:           { width: 14, height: 14, borderRadius: 7, borderWidth: 1, borderColor: colors.bordeRealce },
+})

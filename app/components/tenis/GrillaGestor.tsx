@@ -70,6 +70,7 @@ export function GrillaGestor({ onConfig }: { onConfig?: (c: TenisConfig) => void
           modo={editor.modo}
           fecha={fecha}
           canchas={grilla.canchas}
+          tipos={grilla.tipos_bloque}
           inicial={editor.inicial}
           canchaInicial={editor.cancha ?? null}
           horaInicial={editor.hora}
@@ -126,6 +127,7 @@ export function GrillaGestor({ onConfig }: { onConfig?: (c: TenisConfig) => void
         reservas={grilla ? reservasPorCancha(grilla.items, grilla.canchas).total : null}
         canchas={grilla?.canchas.length ?? 0}
         cerrado={grilla?.horario?.abierto === false}
+        tipos={grilla?.tipos_bloque}
         onCambiar={setFecha}
       />
       <Boton texto="PANTALLA COMPLETA" variante="secundario" onPress={() => setPantallaCompleta(true)} disabled={!grilla} />

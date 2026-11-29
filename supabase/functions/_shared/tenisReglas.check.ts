@@ -67,7 +67,6 @@ import {
   formatoAnticipacion,
   parsearAvisosGestores,
   textoCancelacionTardia,
-  TIPOS_BLOQUE,
 } from './tenisReglas.ts'
 
 let casos = 0
@@ -323,6 +322,8 @@ const CODIGOS_DB = [
   'hueco_invalido',
   // 20261130000000_tenis_sin_turnos_seguidos.
   'turno_seguido',
+  // 20261205000000_tenis_tipos_bloque.
+  'tipo_bloque_invalido', 'tipo_invalido', 'tipo_duplicado', 'tipo_inexistente', 'tipo_sistema', 'tipo_en_uso',
 ]
 const CODIGOS_FUNCIONES = ['limitado', 'jugador_sin_nombre', 'comprobante_invalido', 'comprobante_no_subido']
 
@@ -549,12 +550,17 @@ await caso('bloqueo puntual: body nuevo o edición (id), cancha opcional, horari
   assert.equal(parsearBloqueoPuntual({ ...base, titulo: 'x'.repeat(100) })?.titulo.length, 80)
   for (const malo of [
     { ...base, id: 'x' }, { ...base, id: 5 }, { ...base, cancha_id: 'x' }, { ...base, desde: 'nada' },
-    { ...base, hasta: base.desde }, { ...base, tipo: 'raro' }, { ...base, tipo: 3 }, { ...base, titulo: '   ' },
+    { ...base, hasta: base.desde }, { ...base, tipo: 3 }, { ...base, tipo: '' }, { ...base, tipo: 'Con Espacio' },
+    { ...base, tipo: 'x'.repeat(41) }, { ...base, tipo: undefined }, { ...base, titulo: '   ' },
     { ...base, titulo: undefined },
   ]) {
     assert.equal(parsearBloqueoPuntual(malo), null, JSON.stringify(malo))
   }
-  for (const tipo of TIPOS_BLOQUE) assert.equal(parsearBloqueoPuntual({ ...base, tipo })?.tipo, tipo)
+  // Any type key with the slug shape passes: the database checks that it exists and is active
+  // (tenis_tipos_bloque, 20261205000000), so the manager's own types work too.
+  for (const tipo of ['clase', 'entrenamiento', 'torneo', 'no_disponible', 'en_suspenso', 'escuelita', 'academia_juan_2']) {
+    assert.equal(parsearBloqueoPuntual({ ...base, tipo })?.tipo, tipo)
+  }
 })
 
 await caso('cancelar varias: lee canceladas (avisos o ids) y omitidas de tenis_cancelar_varias', () => {
