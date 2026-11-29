@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet, ScrollView } from 'react-native'
 import { Feather } from '@expo/vector-icons'
 import { colors, fonts } from '@/constants/theme'
-import { LEYENDA_TENIS, type DiaReserva } from '@/lib/tenis'
+import { leyendaTenis, type DiaReserva, type TipoBloqueDef } from '@/lib/tenis'
 
 // Piezas chicas compartidas por las pantallas de tenis (socio, gestor y
 // canchero), con los tokens de constants/theme.ts.
@@ -34,10 +34,11 @@ export function SelectorDia({ dias, fecha, onElegir }: {
   )
 }
 
-export function Leyenda() {
+// `tipos`: los de config.tipos_bloque (con los de la gestora); sin ellos, los 5 de siempre.
+export function Leyenda({ tipos }: { tipos?: TipoBloqueDef[] } = {}) {
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.leyenda}>
-      {LEYENDA_TENIS.map(l => (
+      {leyendaTenis(tipos).map(l => (
         <View key={l.etiqueta} style={[s.leyendaItem, { backgroundColor: l.fondo }]}>
           <Text style={[s.leyendaTexto, { color: l.texto }]}>{l.etiqueta}</Text>
         </View>

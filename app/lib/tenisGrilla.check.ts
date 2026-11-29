@@ -3,12 +3,13 @@
 // Sale con código distinto de 0 si algo falla.
 
 import assert from 'node:assert/strict'
-import { calorTenis } from '../constants/theme'
+import { calorTenis, colors } from '../constants/theme'
 import { CONTRASTE_TEXTO_AA, contraste } from './contraste'
 import { CONFIG_DEFECTO, parsearDisponibilidad, type ItemGrilla } from './tenis'
 import {
   BARRA_PANTALLA_COMPLETA_H, COL_MIN_W, FILA_H, FILA_H_COMPACTA, HORA_W, anchoColumna, configDelDia, diasVista, esDiaReservable, fechaLarga, lineaAhora,
   layoutPantallaCompleta, nivelCalor, nombresBloque, paginar, parsearSemana, reservasPorCancha, sumarDias, textoDisponibles,
+  diaIsoSemana, etiquetaSemana, mesDe, parsearResumenMes, rangoMes, semanasDelMes, sumarMeses, textoResumenDia, tituloMes, vecinosDia,
 } from './tenisGrilla'
 
 let fallas = 0
@@ -158,6 +159,96 @@ caso('semana: parseo tolerante de tenis_disponibilidad_semana', () => {
   assert.deepEqual(parsearSemana(null), [])
   const c = parsearSemana([{ fecha: FECHA, reservable: true, horario: { desde: '10:00', hasta: '17:00', abierto: false }, slots: [] }])
   assert.equal(c[0].abierto, false)
+})
+
+// ─── Calendario anual de la gestora (P14) ─────────────────────────────────────
+
+caso('vecinos del día: con ventana se corta en los bordes, sin ventana no hay límite', () => {
+  const dias = ['2026-11-26', '2026-11-27', '2026-11-28']
+  assert.deepEqual(vecinosDia('2026-11-26', dias), { anterior: null, siguiente: '2026-11-27' })
+  assert.deepEqual(vecinosDia('2026-11-28', dias), { anterior: '2026-11-27', siguiente: null })
+  // Un día fuera de la ventana no tiene vecinos.
+  assert.deepEqual(vecinosDia('2026-12-10', dias), { anterior: null, siguiente: null })
+  // Sin ventana (gestora): cualquier día, cruzando meses y años.
+  assert.deepEqual(vecinosDia('2026-01-01', null), { anterior: '2025-12-31', siguiente: '2026-01-02' })
+  assert.deepEqual(vecinosDia('2028-02-28', null), { anterior: '2028-02-27', siguiente: '2028-02-29' })
+})
+
+caso('día ISO de la semana: lunes 1 … domingo 7', () => {
+  assert.equal(diaIsoSemana('2026-11-23'), 1) // lunes
+  assert.equal(diaIsoSemana(FECHA), 4)        // jueves
+  assert.equal(diaIsoSemana('2026-11-29'), 7) // domingo
+})
+
+caso('meses: mes de una fecha, sumar meses y rango', () => {
+  assert.equal(mesDe(FECHA), '2026-11')
+  assert.equal(sumarMeses('2026-11', 1), '2026-12')
+  assert.equal(sumarMeses('2026-12', 1), '2027-01')
+  assert.equal(sumarMeses('2026-01', -1), '2025-12')
+  assert.equal(sumarMeses('2026-03', -14), '2025-01')
+  assert.equal(sumarMeses('2026-03', 24), '2028-03')
+  assert.deepEqual(rangoMes('2026-02'), { desde: '2026-02-01', hasta: '2026-02-28' })
+  assert.deepEqual(rangoMes('2028-02'), { desde: '2028-02-01', hasta: '2028-02-29' })
+  assert.deepEqual(rangoMes('2026-12'), { desde: '2026-12-01', hasta: '2026-12-31' })
+  assert.equal(tituloMes('2026-11'), 'Noviembre 2026')
+  assert.equal(tituloMes('2027-01'), 'Enero 2027')
+})
+
+caso('grilla del mes: semanas de lunes a domingo, huecos en null', () => {
+  // Noviembre 2026 arranca domingo: 6 huecos antes del 1.
+  const nov = semanasDelMes('2026-11')
+  assert.ok(nov.every(w => w.length === 7))
+  assert.deepEqual(nov[0], [null, null, null, null, null, null, '2026-11-01'])
+  assert.equal(nov[1][0], '2026-11-02')
+  assert.equal(nov.length, 6)
+  assert.deepEqual(nov[5], ['2026-11-30', null, null, null, null, null, null])
+  // Febrero 2027 arranca lunes y tiene 28 días: 4 semanas justas.
+  const feb = semanasDelMes('2027-02')
+  assert.equal(feb.length, 4)
+  assert.equal(feb[0][0], '2027-02-01')
+  assert.equal(feb[3][6], '2027-02-28')
+  // Todos los días del mes aparecen una vez, en orden.
+  const dias = nov.flat().filter((d): d is string => d !== null)
+  assert.equal(dias.length, 30)
+  assert.equal(dias[29], '2026-11-30')
+})
+
+caso('resumen del mes: parseo tolerante de tenis_resumen_mes', () => {
+  const r = parsearResumenMes([
+    { fecha: '2027-03-10', reservas: 5, bloques: 2, abierto: true },
+    { fecha: '2027-03-07', reservas: '0', bloques: 0, abierto: false },
+    { fecha: 'mal' }, null, 'x',
+    { fecha: '2027-03-11' },
+  ])
+  assert.deepEqual(r['2027-03-10'], { reservas: 5, bloques: 2, abierto: true })
+  assert.deepEqual(r['2027-03-07'], { reservas: 0, bloques: 0, abierto: false })
+  assert.deepEqual(r['2027-03-11'], { reservas: 0, bloques: 0, abierto: true })
+  assert.equal(Object.keys(r).length, 3)
+  assert.deepEqual(parsearResumenMes(null), {})
+})
+
+caso('texto del día en el calendario (lector de pantalla y celda)', () => {
+  assert.equal(textoResumenDia(undefined), '')
+  assert.equal(textoResumenDia({ reservas: 0, bloques: 0, abierto: false }), 'cerrado')
+  assert.equal(textoResumenDia({ reservas: 0, bloques: 0, abierto: true }), 'sin reservas')
+  assert.equal(textoResumenDia({ reservas: 1, bloques: 0, abierto: true }), '1 reserva')
+  assert.equal(textoResumenDia({ reservas: 3, bloques: 1, abierto: true }), '3 reservas, 1 bloque')
+  assert.equal(textoResumenDia({ reservas: 0, bloques: 2, abierto: true }), '2 bloques')
+})
+
+caso('etiqueta de la semana: del día al día', () => {
+  assert.equal(etiquetaSemana('2026-11-26', 7), '26 nov – 2 dic')
+  assert.equal(etiquetaSemana('2026-12-28', 7), '28 dic – 3 ene 2027')
+  assert.equal(etiquetaSemana('2026-11-26', 1), '26 nov')
+})
+
+caso('día cerrado en el calendario: texto apagado con contraste AA', () => {
+  // Celdas sobre `card`: número apagado (cerrado), reservas en oro, bloques en gris.
+  for (const [k, c] of Object.entries({ muted: colors.muted, oro: colors.oro, textoSecundario: colors.textoSecundario })) {
+    assert.ok(contraste(colors.card, c) >= CONTRASTE_TEXTO_AA, `${k}: ${contraste(colors.card, c).toFixed(2)}`)
+  }
+  // Día elegido: fondo oro con texto sobreOro.
+  assert.ok(contraste(colors.oro, colors.sobreOro) >= CONTRASTE_TEXTO_AA)
 })
 
 if (fallas > 0) { console.error(`\n${fallas} caso(s) fallaron`); process.exit(1) }

@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { View, Text, ScrollView, ActivityIndicator, Alert, RefreshControl, StyleSheet } from 'react-native'
 import { colors, fonts } from '@/constants/theme'
 import { ErrorCarga } from '@/components/shared/ErrorCarga'
 import { accionesTenis, useTenisGrilla, type BloqueEditable } from '@/hooks/useTenisGestor'
 import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus'
 import { CONFIG_DEFECTO, fechaArgentina, type ItemGrilla, type TenisConfig } from '@/lib/tenis'
-import { diasVista, reservasPorCancha } from '@/lib/tenisGrilla'
+import { reservasPorCancha } from '@/lib/tenisGrilla'
 import { GrillaCanchas } from './GrillaCanchas'
 import { DetalleItem } from './DetalleItem'
 import { EditorBloque, bloqueDesdeItem, modoBloqueItem, type ModoBloque } from './EditorBloque'
@@ -14,10 +14,13 @@ import { Boton } from './ui'
 import { NavegadorDia, SelectorVista, type VistaTenis } from './NavegadorDia'
 import { DisponibilidadSemana } from './DisponibilidadSemana'
 import { GrillaPantallaCompleta } from './GrillaPantallaCompleta'
+import { CalendarioMes } from './CalendarioMes'
 
 // Grilla del gestor: el día elegido con todas las reservas (titular,
 // jugadores, cobro) y los bloques. Tocar una celda libre ofrece una reserva
-// telefónica o un bloqueo; tocar un ítem abre su detalle.
+// telefónica o un bloqueo; tocar un ítem abre su detalle. La gestora navega
+// cualquier día del año (flechas sin límite, "ELEGIR FECHA" y semanas sin
+// ventana); la ventana `dias_vista` es sólo del socio.
 
 export function GrillaGestor({ onConfig }: { onConfig?: (c: TenisConfig) => void }) {
   const [ahoraMs, setAhoraMs] = useState(() => Date.now())
@@ -28,16 +31,20 @@ export function GrillaGestor({ onConfig }: { onConfig?: (c: TenisConfig) => void
   const [reserva, setReserva] = useState<{ cancha: string | null; hora: string | null } | null>(null)
   const [vista, setVista] = useState<VistaTenis>('dia')
   const [pantallaCompleta, setPantallaCompleta] = useState(false)
+  const [calendario, setCalendario] = useState(false)
+  // Primer día de la vista semanal (arranca en el día elegido).
+  const [semanaDesde, setSemanaDesde] = useState(fecha)
 
   const recargar = () => { setAhoraMs(Date.now()); refetch() }
   useRefreshOnFocus(refetch)
 
   const config = grilla?.config ?? CONFIG_DEFECTO
-  // Los días que se ven (`dias_vista`, como el socio); el gestor carga en todos.
-  const dias = useMemo(() => diasVista(ahoraMs, config.dias_vista), [ahoraMs, config.dias_vista])
   useEffect(() => { if (grilla) onConfig?.(grilla.config) }, [grilla, onConfig])
-  // Pasó la medianoche o se achicó la vista: volver a un día que se pueda navegar.
-  useEffect(() => { if (!dias.includes(fecha)) setFecha(dias[0]) }, [dias, fecha])
+
+  function cambiarVista(v: VistaTenis) {
+    if (v === 'semana' && vista !== 'semana') setSemanaDesde(fecha)
+    setVista(v)
+  }
 
   function celdaLibre(cancha: string, hora: string) {
     Alert.alert(`Cancha ${grilla?.canchas.find(c => c.id === cancha)?.nombre ?? ''} · ${hora}`, '¿Qué querés cargar?', [
@@ -70,6 +77,7 @@ export function GrillaGestor({ onConfig }: { onConfig?: (c: TenisConfig) => void
           modo={editor.modo}
           fecha={fecha}
           canchas={grilla.canchas}
+          tipos={grilla.tipos_bloque}
           inicial={editor.inicial}
           canchaInicial={editor.cancha ?? null}
           horaInicial={editor.hora}
@@ -103,7 +111,7 @@ export function GrillaGestor({ onConfig }: { onConfig?: (c: TenisConfig) => void
       contentContainerStyle={s.contenido}
       refreshControl={<RefreshControl refreshing={false} onRefresh={recargar} tintColor={colors.oro} />}
     >
-      <SelectorVista vista={vista} onCambiar={setVista} />
+      <SelectorVista vista={vista} onCambiar={cambiarVista} />
       <View style={s.botones}>
         <Boton texto="RESERVA TELEFÓNICA" variante="secundario" onPress={() => setReserva({ cancha: grilla?.canchas[0]?.id ?? null, hora: null })} disabled={!grilla} />
         <Boton texto="+ BLOQUE FIJO" variante="secundario" onPress={() => setEditor({ modo: 'fijo' })} disabled={!grilla} />
@@ -112,23 +120,28 @@ export function GrillaGestor({ onConfig }: { onConfig?: (c: TenisConfig) => void
 
       {vista === 'semana' ? (
         <DisponibilidadSemana
-          desde={dias[0]}
-          dias={dias.length}
+          desde={semanaDesde}
+          dias={7}
           ahoraMs={ahoraMs}
           onElegirDia={f => { setFecha(f); setVista('dia') }}
+          onCambiarDesde={setSemanaDesde}
         />
       ) : (
       <>
       <NavegadorDia
-        dias={dias}
+        dias={null}
         fecha={fecha}
         ahoraMs={ahoraMs}
         reservas={grilla ? reservasPorCancha(grilla.items, grilla.canchas).total : null}
         canchas={grilla?.canchas.length ?? 0}
         cerrado={grilla?.horario?.abierto === false}
+        tipos={grilla?.tipos_bloque}
         onCambiar={setFecha}
       />
-      <Boton texto="PANTALLA COMPLETA" variante="secundario" onPress={() => setPantallaCompleta(true)} disabled={!grilla} />
+      <View style={s.botones}>
+        <Boton texto="ELEGIR FECHA" variante="secundario" onPress={() => setCalendario(true)} />
+        <Boton texto="PANTALLA COMPLETA" variante="secundario" onPress={() => setPantallaCompleta(true)} disabled={!grilla} />
+      </View>
       {loading && !grilla ? (
         <ActivityIndicator color={colors.oro} style={s.cargando} />
       ) : error && !grilla ? (
@@ -155,7 +168,7 @@ export function GrillaGestor({ onConfig }: { onConfig?: (c: TenisConfig) => void
       {pantallaCompleta ? (
         <GrillaPantallaCompleta
           fecha={fecha}
-          dias={dias}
+          dias={null}
           onCambiar={setFecha}
           onCerrar={() => setPantallaCompleta(false)}
           cargando={!grilla}
@@ -172,6 +185,14 @@ export function GrillaGestor({ onConfig }: { onConfig?: (c: TenisConfig) => void
           {modales}
         </GrillaPantallaCompleta>
       ) : modales}
+      {calendario && (
+        <CalendarioMes
+          fecha={fecha}
+          ahoraMs={ahoraMs}
+          onElegir={f => { setCalendario(false); setFecha(f) }}
+          onCerrar={() => setCalendario(false)}
+        />
+      )}
     </ScrollView>
   )
 }

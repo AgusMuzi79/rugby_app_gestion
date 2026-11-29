@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Platform, Share } from 'react-native'
 import * as FileSystem from 'expo-file-system/legacy'
+import { supabase } from '@/lib/supabase'
 import { fechaArgentina, parsearDisponibilidad, type Cancha, type TenisConfig } from '@/lib/tenis'
 import {
-  TOPE_EXPORTAR, parsearCanceladas, parsearHistorial, parsearListado, parsearNovedades, parsearReporte,
+  TOPE_EXPORTAR, mensajeCambioHorario, parsearCanceladas, parsearHistorial, parsearListado, parsearNovedades, parsearReporte,
   type CanceladoPor, type FilaReporte, type HistorialReserva, type HorarioDia, type NovedadTenis,
   type ReservaCancelada, type ReservaListada, type TipoReporte,
 } from '@/lib/tenisGestion'
@@ -187,6 +188,21 @@ export const accionesGestion = {
     if (!r.ok) return r
     const cuenta = (v: unknown) => Array.isArray(v) ? v.length : typeof v === 'number' ? v : 0
     return ok({ canceladas: cuenta(r.data.canceladas), omitidas: cuenta(r.data.omitidas) })
+  },
+
+  // Gestora: mover una reserva viva a otra fecha, cancha u horario (o alargarla / acortarla).
+  // Los errores salen con el texto para la gestora (mensajeCambioHorario).
+  cambiarHorario: async (reservaId: string, canchaId: string, inicio: string, fin: string, motivo: string | null): Promise<ResultadoTenis<null>> => {
+    const porDefecto = 'No se pudo cambiar el horario. Probá de nuevo.'
+    try {
+      const rpc = supabase.rpc.bind(supabase) as unknown as (fn: string, args: Record<string, unknown>) => PromiseLike<{ error: unknown }>
+      const { error } = await rpc('tenis_reserva_cambiar_horario', {
+        p_reserva_id: reservaId, p_cancha_id: canchaId, p_inicio: inicio, p_fin: fin, p_motivo: motivo,
+      })
+      return error ? { ok: false, mensaje: mensajeCambioHorario(error, porDefecto) } : ok(null)
+    } catch (e) {
+      return { ok: false, mensaje: mensajeCambioHorario(e, porDefecto) }
+    }
   },
 
   // Cobro por concepto: 'turno' (su cargo) o 'no_show' (el cargo extra del no-show).

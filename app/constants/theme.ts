@@ -47,6 +47,22 @@ export const tenis = {
   enSuspenso:    { fondo: '#ACD2E7', texto: '#15110A' },
 } as const
 
+// Colores para los tipos de bloque que crea la gestora (tenis_tipos_bloque.color guarda la
+// clave; la lista de claves también está en el check de la migración 20261205000000).
+// Paleta cerrada, distinta de la de arriba, con texto AA (lib/tenis.check.ts).
+export const tenisBloque = {
+  azul:       { fondo: '#2F4FA8', texto: '#FFFFFF' },
+  violeta:    { fondo: '#7B4FB8', texto: '#FFFFFF' },
+  rosa:       { fondo: '#F29CC4', texto: '#15110A' },
+  naranja:    { fondo: '#F5A04A', texto: '#15110A' },
+  celeste:    { fondo: '#5FC9E0', texto: '#15110A' },
+  verde_agua: { fondo: '#4FBFA5', texto: '#15110A' },
+  marron:     { fondo: '#8A5A3B', texto: '#FFFFFF' },
+  gris:       { fondo: '#5F6469', texto: '#FFFFFF' },
+  lila:       { fondo: '#C9B3F0', texto: '#15110A' },
+  amarillo:   { fondo: '#FFF3A8', texto: '#15110A' },
+} as const
+
 // Vista semanal de disponibilidad de tenis: verde con muchas
 // canchas libres, ámbar a mitad, naranja con pocas y bordó cuando está
 // completo. Texto con contraste AA (lib/tenisGrilla.check.ts).

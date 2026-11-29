@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Feather } from '@expo/vector-icons'
 import { colors, fonts } from '@/constants/theme'
 import type { Cancha, ItemGrilla, TenisConfig } from '@/lib/tenis'
-import { BARRA_PANTALLA_COMPLETA_H, FILA_H_COMPACTA, fechaLarga, layoutPantallaCompleta } from '@/lib/tenisGrilla'
+import { BARRA_PANTALLA_COMPLETA_H, FILA_H_COMPACTA, fechaLarga, layoutPantallaCompleta, vecinosDia } from '@/lib/tenisGrilla'
 import { GrillaCanchas } from './GrillaCanchas'
 
 // Grilla del día "acostada" para la gestora y el canchero: la app está fija en
@@ -19,8 +19,9 @@ export function GrillaPantallaCompleta({
   onPressItem, onPressLibre, children,
 }: {
   fecha:     string
-  // Días que se pueden mirar, en orden (con uno solo no hay flechas).
-  dias:      string[]
+  // Días que se pueden mirar, en orden (con uno solo no hay flechas; null =
+  // sin límite, la gestora).
+  dias:      string[] | null
   onCambiar?: (fecha: string) => void
   onCerrar:  () => void
   // Cambiando de día: la grilla nueva todavía no llegó.
@@ -39,10 +40,8 @@ export function GrillaPantallaCompleta({
   const ventana = useWindowDimensions()
   const seguro = useSafeAreaInsets()
   const l = layoutPantallaCompleta(ventana, seguro)
-  const i = dias.indexOf(fecha)
-  const anterior = i > 0 ? dias[i - 1] : null
-  const siguiente = i >= 0 && i < dias.length - 1 ? dias[i + 1] : null
-  const conFlechas = !!onCambiar && dias.length > 1
+  const { anterior, siguiente } = vecinosDia(fecha, dias)
+  const conFlechas = !!onCambiar && (dias === null || dias.length > 1)
 
   return (
     <Modal visible animationType="fade" onRequestClose={onCerrar} statusBarTranslucent>

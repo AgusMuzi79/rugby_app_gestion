@@ -9,15 +9,17 @@ import {
   type ItemGrilla, type JugadorGrilla, type TenisConfig,
 } from '@/lib/tenis'
 import { formatMonto } from '@/lib/formatoMonto'
+import { CambiarHorario, TITULO_CAMBIAR_HORARIO } from './CambiarHorario'
 import { CorregirJugadores } from './CorregirJugadores'
 import { HistorialReserva } from './HistorialReserva'
 import { MotivoCancelacion } from './ListadoReservas'
 import { Aviso, BarraModal, Boton, estilosTenis } from './ui'
 
 // Detalle de un ítem de la grilla para el gestor y el canchero. Reserva:
-// jugadores con su cargo, cobro y check-in; corregir jugadores y extensión.
-// Gestor: cancelar la reserva (con motivo), ver su historial y cobrar el cargo
-// del no-show. Bloque (sólo gestor): editarlo (fijo o puntual) o borrarlo.
+// jugadores con su cargo, cobro y check-in; corregir jugadores. Canchero:
+// extensión. Gestor: cambiar el horario o la cancha (alargar o acortar el turno
+// reemplaza a la extensión), cancelar la reserva (con motivo), ver su historial
+// y cobrar el cargo del no-show. Bloque (sólo gestor): editarlo (fijo o puntual) o borrarlo.
 
 const COMPROBANTE: Record<string, string> = {
   pendiente: 'Comprobante pendiente de revisar',
@@ -39,6 +41,7 @@ export function DetalleItem({ item, canchaNombre, config, esGestor, onCerrar, on
   const [corrigiendo, setCorrigiendo] = useState(false)
   const [viendoHistorial, setViendoHistorial] = useState(false)
   const [cancelando, setCancelando] = useState(false)
+  const [moviendo, setMoviendo] = useState(false)
   const est = estiloItem(item)
   const bloque = esBloque(item)
   // Cargo del no-show por jugador (0 = no hay).
@@ -133,6 +136,9 @@ export function DetalleItem({ item, canchaNombre, config, esGestor, onCerrar, on
   }
 
   const activa = item.estado === 'confirmada' || item.estado === 'jugada'
+  // Gestor: mover una reserva viva que no terminó (tenis_reserva_cambiar_horario).
+  const movible = esGestor && !!item.reserva_id && !!item.cancha_id && Date.parse(item.fin) > Date.now()
+    && ['confirmada', 'pendiente_comprobante'].includes(item.estado ?? '')
   const cancelable = esGestor && !!item.reserva_id && Date.parse(item.fin) > Date.now()
     && ['confirmada', 'pendiente_comprobante', 'pendiente_confirmacion'].includes(item.estado ?? '')
 
@@ -200,13 +206,18 @@ export function DetalleItem({ item, canchaNombre, config, esGestor, onCerrar, on
               {item.reserva_id && activa && (
                 <>
                   <Boton texto="CORREGIR JUGADORES" variante="secundario" onPress={() => setCorrigiendo(true)} />
-                  <Text style={estilosTenis.label}>EXTENSIÓN (SIGUEN EN CANCHA LIBRE)</Text>
-                  <View style={estilosTenis.fila}>
-                    <Boton texto="+30 MIN" variante="secundario" cargando={ocupado === 'ext-30'} onPress={() => extender(30)} />
-                    <Boton texto="+1 H" variante="secundario" cargando={ocupado === 'ext-60'} onPress={() => extender(60)} />
-                  </View>
+                  {!esGestor && (
+                    <>
+                      <Text style={estilosTenis.label}>EXTENSIÓN (SIGUEN EN CANCHA LIBRE)</Text>
+                      <View style={estilosTenis.fila}>
+                        <Boton texto="+30 MIN" variante="secundario" cargando={ocupado === 'ext-30'} onPress={() => extender(30)} />
+                        <Boton texto="+1 H" variante="secundario" cargando={ocupado === 'ext-60'} onPress={() => extender(60)} />
+                      </View>
+                    </>
+                  )}
                 </>
               )}
+              {movible && <Boton texto={TITULO_CAMBIAR_HORARIO} variante="secundario" onPress={() => setMoviendo(true)} />}
               {item.reserva_id && <Boton texto="VER HISTORIAL" variante="secundario" onPress={() => setViendoHistorial(true)} />}
               {cancelable && <Boton texto="CANCELAR RESERVA" variante="peligro" onPress={() => setCancelando(true)} />}
             </>
@@ -229,6 +240,13 @@ export function DetalleItem({ item, canchaNombre, config, esGestor, onCerrar, on
           item={item}
           onCerrar={() => setCorrigiendo(false)}
           onGuardado={() => { setCorrigiendo(false); onCambio(); onCerrar() }}
+        />
+      )}
+      {moviendo && (
+        <CambiarHorario
+          item={item}
+          onCerrar={() => setMoviendo(false)}
+          onGuardado={() => { setMoviendo(false); onCambio(); onCerrar() }}
         />
       )}
       {viendoHistorial && item.reserva_id && <HistorialReserva reservaId={item.reserva_id} onCerrar={() => setViendoHistorial(false)} />}
