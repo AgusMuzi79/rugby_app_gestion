@@ -4,8 +4,9 @@
 // Los RPC son de la migración 20261128000000: se parsean de forma tolerante.
 
 import {
-  diaSemanaIso, esBloque, esFechaValida, esHoraValida, etiquetaDiaCorta, fechaArgentina, horaArgentina, minutosDeHora,
-  type HorarioDia, type ItemGrilla, type TipoBloque,
+  codigoErrorTenis, diaSemanaIso, esBloque, esFechaValida, esHoraValida, etiquetaDiaCorta, fechaArgentina, horaArgentina,
+  isoArgentina, mensajeErrorTenis, minutosDeHora, normalizarHora,
+  type HorarioDia, type HorarioFecha, type ItemGrilla, type TipoBloque,
 } from './tenis'
 
 // ─── Parseo ───────────────────────────────────────────────────────────────────
@@ -530,4 +531,96 @@ export function resumenBloques(r: readonly ResultadoBloque[]): { titulo: string;
     texto: `Se guardó en ${hechas.length === 1 ? 'la cancha' : 'las canchas'} ${hechas.join(', ')}.\nNo se pudo en:\n${detalle}`,
     ninguno: false,
   }
+}
+
+// ─── Cambiar horario o cancha (gestora) ───────────────────────────────────────
+// tenis_reserva_cambiar_horario (migración 20261206000000): la gestora mueve una reserva viva a
+// otra fecha, cancha u horario, o la alarga / acorta en pasos de 30 min. El servidor vuelve a
+// validar todo (ocupación, bloques, jugadores, horario del día).
+
+export interface CambioHorario {
+  fecha:     string // YYYY-MM-DD
+  cancha_id: string | null
+  desde:     string // HH:MM
+  hasta:     string
+}
+
+type ReservaCambio = Pick<ItemGrilla, 'cancha_id' | 'inicio' | 'fin'>
+
+export function cambioInicial(item: ReservaCambio): CambioHorario {
+  return {
+    fecha:     fechaArgentina(item.inicio),
+    cancha_id: item.cancha_id,
+    desde:     horaArgentina(item.inicio),
+    hasta:     horaArgentina(item.fin),
+  }
+}
+
+export type TurnoCambio = { ok: true; inicio: string; fin: string; minutos: number } | { ok: false; mensaje: string }
+
+// Horas como las escribe la gestora ("9", "9:00", "18.30"). `horario` = el del día elegido
+// (null mientras carga: sólo se valida la grilla).
+export function validarCambioHorario(
+  c: Pick<CambioHorario, 'fecha' | 'desde' | 'hasta'>,
+  horario: HorarioFecha | null,
+  moduloMin: number,
+): TurnoCambio {
+  if (!esFechaValida(c.fecha)) return { ok: false, mensaje: 'Elegí una fecha válida.' }
+  const desde = normalizarHora(c.desde)
+  const hasta = normalizarHora(c.hasta)
+  if (!desde || !hasta) return { ok: false, mensaje: 'Usá horas como 9:00 o 18:30.' }
+  const a = minutosDeHora(desde)
+  const b = minutosDeHora(hasta)
+  if (a % moduloMin !== 0 || b % moduloMin !== 0) {
+    return { ok: false, mensaje: `Los turnos van en punto o y media (pasos de ${moduloMin} minutos).` }
+  }
+  if (b <= a) return { ok: false, mensaje: 'La hora de fin tiene que ser posterior a la de inicio.' }
+  if (horario) {
+    if (!horario.abierto) return { ok: false, mensaje: 'Ese día las canchas no abren.' }
+    if (a < minutosDeHora(horario.desde) || b > minutosDeHora(horario.hasta)) {
+      return { ok: false, mensaje: `Ese día las canchas abren de ${horario.desde} a ${horario.hasta}.` }
+    }
+  }
+  return { ok: true, inicio: isoArgentina(c.fecha, desde), fin: isoArgentina(c.fecha, hasta), minutos: b - a }
+}
+
+// ¿Cambia algo? Sólo la cancha ya es un cambio.
+export function hayCambioHorario(item: ReservaCambio, canchaId: string, inicio: string, fin: string): boolean {
+  return canchaId !== item.cancha_id
+    || Date.parse(inicio) !== Date.parse(item.inicio)
+    || Date.parse(fin) !== Date.parse(item.fin)
+}
+
+const NO_OCUPAN = ['cancelada', 'vencida']
+
+// Canchas con otra reserva viva o un bloque en [inicio, fin) del día cargado, sin contar la
+// reserva que se mueve. '*' = un bloque de todas las canchas (ocupa todas).
+export function canchasOcupadasCambio(
+  items: Pick<ItemGrilla, 'reserva_id' | 'cancha_id' | 'inicio' | 'fin' | 'estado'>[],
+  reservaId: string | null | undefined,
+  inicio: string,
+  fin: string,
+): Set<string> {
+  const a = Date.parse(inicio)
+  const b = Date.parse(fin)
+  const ocupadas = new Set<string>()
+  for (const i of items) {
+    if (reservaId && i.reserva_id === reservaId) continue
+    if (NO_OCUPAN.includes(i.estado ?? '')) continue
+    if (Date.parse(i.inicio) < b && a < Date.parse(i.fin)) ocupadas.add(i.cancha_id ?? '*')
+  }
+  return ocupadas
+}
+
+// Errores del RPC con el texto para la gestora (el genérico de reserva_no_editable es para el
+// socio; jugador_ocupado trae el nombre en el DETAIL).
+export function mensajeCambioHorario(err: unknown, porDefecto: string): string {
+  const codigo = codigoErrorTenis(err)
+  if (codigo === 'reserva_no_editable') return 'Esta reserva ya no se puede mover: está cancelada, vencida o el turno ya terminó.'
+  if (codigo === 'jugador_ocupado') {
+    const det = typeof err === 'object' && err !== null && typeof (err as { details?: unknown }).details === 'string'
+      ? ((err as { details: string }).details).trim() : ''
+    return `${det || 'Uno de los jugadores'} ya tiene otro turno a esa hora.`
+  }
+  return mensajeErrorTenis(err, porDefecto)
 }
