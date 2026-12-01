@@ -1,8 +1,10 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
+import { FEATURES } from '@/lib/features'
 
 export default function LoginPage() {
   const router = useRouter()
@@ -141,6 +143,15 @@ export default function LoginPage() {
             </button>
           </form>
         </div>
+
+        {FEATURES.tenis && (
+          <p className="text-center mt-8 font-lora text-xs tracking-widest text-texto-2">
+            ¿Querés reservar una cancha de tenis?{' '}
+            <Link href="/tenis/reservar" className="text-tinta underline underline-offset-4 hover:text-oro">
+              RESERVÁ ACÁ
+            </Link>
+          </p>
+        )}
       </div>
     </div>
   )
