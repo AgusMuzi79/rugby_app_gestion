@@ -1261,6 +1261,12 @@ export function esGestorTenis(p: { roles: readonly string[]; deporte: string | n
   return p.roles.includes('subcomision') && p.deporte === 'tenis'
 }
 
+// Subcomisión de tenis que no es admin: su vista de Subcomisión no muestra
+// Eventos ni Crónica (son de rugby y hockey).
+export function esSubcoSoloTenis(p: { roles: readonly string[]; deporte: string | null }): boolean {
+  return !p.roles.includes('admin') && p.roles.includes('subcomision') && p.deporte === 'tenis'
+}
+
 // ─── Check-in del canchero ────────────────────────────────────────────────────
 
 export type ResultadoCheckin = 'ok' | 'sin_reserva' | 'suspendido' | 'comprobante_pendiente'

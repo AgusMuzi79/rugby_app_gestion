@@ -1,13 +1,15 @@
 import { Tabs } from 'expo-router'
 import { Feather } from '@expo/vector-icons'
 import { TAB_SCREEN_OPTIONS } from '@/constants/tabOptions'
-import { useEsGestorTenis } from '@/hooks/useTenisGestor'
+import { useEsGestorTenis, useEsSubcoSoloTenis } from '@/hooks/useTenisGestor'
 
 // 5 pestañas; Mi perfil se abre desde el avatar del encabezado (X9).
 // Con FEATURES.tenis, la subcomisión de tenis (profiles.deporte = 'tenis') y
 // admin suman "Canchas" (reservas de tenis); con el flag apagado no se ve.
+// La subcomisión sólo de tenis no ve Eventos ni Crónica (son de rugby y hockey).
 export default function SubcomisionLayout() {
   const verCanchas = useEsGestorTenis() === true
+  const soloTenis = useEsSubcoSoloTenis()
   return (
     <Tabs screenOptions={TAB_SCREEN_OPTIONS}>
       <Tabs.Screen
@@ -18,6 +20,7 @@ export default function SubcomisionLayout() {
         name="eventos"
         options={{
           title: 'Eventos',
+          href: soloTenis ? null : undefined,
           tabBarIcon: ({ color, size }) => <Feather name="dollar-sign" size={size} color={color} />,
         }}
       />
@@ -27,7 +30,7 @@ export default function SubcomisionLayout() {
       />
       <Tabs.Screen
         name="cronica"
-        options={{ title: 'Crónica', tabBarIcon: ({ color, size }) => <Feather name="activity" size={size} color={color} /> }}
+        options={{ title: 'Crónica', href: soloTenis ? null : undefined, tabBarIcon: ({ color, size }) => <Feather name="activity" size={size} color={color} /> }}
       />
       <Tabs.Screen
         name="usuarios"
