@@ -31,6 +31,8 @@ export interface TenisConfig {
   precio_nosocio_dobles: number
   /** Días que se ven en la grilla; la vista real es al menos anticipacion_dias + 1 (diasVistaInvitado). */
   dias_vista: number
+  /** WhatsApp del club para recibir comprobantes de invitados (dígitos con código de país); null = sin botón. */
+  whatsapp_comprobantes: string | null
 }
 
 // Mismos defaults que la tabla tenis_config.
@@ -53,6 +55,7 @@ export const TENIS_CONFIG_DEFAULT: TenisConfig = {
   precio_nosocio_single: 16000,
   precio_nosocio_dobles: 18000,
   dias_vista: 7,
+  whatsapp_comprobantes: null,
 }
 
 /** Mezcla una fila de tenis_config (o null) con los defaults; ignora campos con tipo inesperado. */
@@ -65,7 +68,19 @@ export function configDesdeFila(fila: unknown): TenisConfig {
     if (typeof cfg[k] === 'number' && typeof v === 'number') (cfg as unknown as Record<string, unknown>)[k] = v
     if (typeof cfg[k] === 'string' && typeof v === 'string') (cfg as unknown as Record<string, unknown>)[k] = v
   }
+  cfg.whatsapp_comprobantes = normalizarWhatsapp(f.whatsapp_comprobantes)
   return cfg
+}
+
+/**
+ * Número de WhatsApp en el formato de los links wa.me: sólo dígitos, con código de país, de 8 a
+ * 15 (E.164). Acepta espacios, guiones, paréntesis y un "+" adelante; cualquier otra cosa da null.
+ * Mismo criterio que el check de tenis_config.whatsapp_comprobantes (migración 20261208000000).
+ */
+export function normalizarWhatsapp(x: unknown): string | null {
+  if (typeof x !== 'string') return null
+  const digitos = x.trim().replace(/^\+/, '').replace(/[\s\-()]/g, '')
+  return /^\d{8,15}$/.test(digitos) ? digitos : null
 }
 
 const MIN = 60 * 1000
@@ -826,6 +841,42 @@ export function clasificarAvisosJugadores(
     out.resultados.push({ id: a.id, resultado, error: resultado === 'error' ? motivo : null })
   }
   return out
+}
+
+// ─── Avisos a la gestión desde la web de invitados ────────────────────────────
+// tenis-invitados los manda directo después de confirmar la reserva por mail o de registrar el
+// comprobante (migración 20261208000000), a los perfiles que pasan esPerfilGestorTenis.
+
+/** Mismo criterio que tenis_perfil_gestor() / es_gestor_tenis(): admin, o subcomisión de tenis; activo. */
+export function esPerfilGestorTenis(p: { rol: unknown; roles: unknown; deporte: unknown; activo: unknown }): boolean {
+  if (p.activo === false) return false
+  const roles = new Set([p.rol, ...(Array.isArray(p.roles) ? p.roles : [])])
+  return roles.has('admin') || (roles.has('subcomision') && p.deporte === 'tenis')
+}
+
+const DIAS_CORTOS = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom']
+
+type TurnoGestion = { titular_nombre: string | null; cancha: string | null; inicio: Date }
+
+/** "cancha 03 · sáb 5/12 10:00": hora de la grilla (sin margen), como la ve la gestora. */
+function turnoGestion(a: TurnoGestion): string {
+  const fecha = fechaLocal(a.inicio)
+  const [, mes, dia] = fecha.split('-')
+  const cuando = `${DIAS_CORTOS[diaSemanaIso(fecha) - 1]} ${Number(dia)}/${Number(mes)} ${horaLocal(a.inicio)}`
+  return a.cancha ? `cancha ${a.cancha} · ${cuando}` : cuando
+}
+
+/** "Juan Pérez · cancha 03 · sáb 5/12 10:00. Falta el comprobante." */
+export function textoPushInvitadoReserva(a: TurnoGestion & { faltaComprobante: boolean }): { title: string; body: string } {
+  const quien = a.titular_nombre?.trim() || 'Un invitado'
+  const falta = a.faltaComprobante ? ' Falta el comprobante.' : ''
+  return { title: 'Nueva reserva de invitado', body: `${quien} · ${turnoGestion(a)}.${falta}` }
+}
+
+/** "Juan Pérez subió el comprobante · cancha 03 · sáb 5/12 10:00." */
+export function textoPushComprobanteSubido(a: TurnoGestion): { title: string; body: string } {
+  const quien = a.titular_nombre?.trim() || 'Un invitado'
+  return { title: 'Comprobante para revisar', body: `${quien} subió el comprobante · ${turnoGestion(a)}.` }
 }
 
 export function escapeHtml(texto: string): string {

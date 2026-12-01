@@ -8,6 +8,9 @@
 //   resolver-comprobante — { reserva_id, aprobado: boolean, motivo? } (motivo obligatorio al rechazar).
 //                          RPC tenis_comprobante_resolver y mail al invitado con el resultado.
 //                          Gestor o canchero (la RPC decide quién puede).
+//   comprobante-whatsapp — { reserva_id }. La gestora recibió el comprobante por WhatsApp: RPC
+//                          tenis_comprobante_whatsapp (migración 20261208000000) y el mismo mail que
+//                          al aprobar un comprobante subido. Sólo gestor.
 //   bloqueo-puntual      — { id?, cancha_id: uuid|null (null = todas), desde, hasta (ISO), tipo, titulo }.
 //                          Sin id: RPC tenis_bloqueo_puntual (crea el bloque). Con id: RPC
 //                          tenis_bloqueo_puntual_editar (migración 20261203000000, edita ese bloque
@@ -77,7 +80,7 @@ import {
 } from '../_shared/tenisNotificar.ts'
 
 // Acciones que sólo puede hacer la gestora; el resto, gestora o canchero.
-const SOLO_GESTOR = new Set(['bloqueo-puntual', 'cancelar-varias', 'publicar-novedad'])
+const SOLO_GESTOR = new Set(['bloqueo-puntual', 'cancelar-varias', 'publicar-novedad', 'comprobante-whatsapp'])
 const URL_FIRMADA_SEG = 300
 
 type Permiso = { gestor: boolean; canchero: boolean }
@@ -143,6 +146,7 @@ Deno.serve(async (req: Request) => {
   try {
     switch (body.action) {
       case 'resolver-comprobante': return await handleResolver(jwt, body)
+      case 'comprobante-whatsapp': return await handleComprobanteWhatsapp(jwt, body)
       case 'bloqueo-puntual':      return await handleBloqueo(jwt, body)
       case 'ver-comprobante':      return await handleVerComprobante(body)
       case 'cancelar':             return await handleCancelar(jwt, body)
@@ -172,7 +176,30 @@ async function handleResolver(jwt: string, body: Record<string, unknown>): Promi
   })
   if (error) return errorRpc('tenis_comprobante_resolver', error)
 
-  // El aviso no frena la respuesta: la decisión ya quedó guardada.
+  return jsonOk({ ok: true, ...(await avisarResultadoComprobante(reservaId, aprobado, motivo)) })
+}
+
+// ─── comprobante-whatsapp ─────────────────────────────────────────────────────
+
+async function handleComprobanteWhatsapp(jwt: string, body: Record<string, unknown>): Promise<Response> {
+  const reservaId = body.reserva_id
+  if (typeof reservaId !== 'string' || !UUID_RE.test(reservaId)) return rechazo('parametros')
+
+  const { error } = await clienteUsuario(jwt).rpc('tenis_comprobante_whatsapp', { p_reserva_id: reservaId })
+  if (error) return errorRpc('tenis_comprobante_whatsapp', error)
+
+  return jsonOk({ ok: true, ...(await avisarResultadoComprobante(reservaId, true, '')) })
+}
+
+/**
+ * Mail al invitado con el resultado del comprobante (aprobado o rechazado con motivo). No frena
+ * la respuesta: la decisión ya quedó guardada; un error sólo se loguea.
+ */
+async function avisarResultadoComprobante(
+  reservaId: string,
+  aprobado: boolean,
+  motivo: string,
+): Promise<{ estado: string | null; email_enviado: boolean }> {
   let emailEnviado = false
   let estado: string | null = null
   try {
@@ -218,7 +245,7 @@ async function handleResolver(jwt: string, body: Record<string, unknown>): Promi
     console.error('tenis-gestion: aviso de comprobante:', e instanceof Error ? e.message : String(e))
   }
 
-  return jsonOk({ ok: true, estado, email_enviado: emailEnviado })
+  return { estado, email_enviado: emailEnviado }
 }
 
 // ─── bloqueo-puntual ──────────────────────────────────────────────────────────

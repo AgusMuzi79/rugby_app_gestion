@@ -30,12 +30,23 @@
 //                           email_enviado }.
 //   confirmar             — { token } confirma el turno (tenis_invitado_confirmar, idempotente) =>
 //                           { ya_confirmada, reserva:{cancha, inicio, fin, modalidad, comprobante_*,
-//                           jugadores}, total, alias, comprobante_vence_at }. Sirve para recargar la
-//                           página del link.
+//                           jugadores}, total, alias, comprobante_vence_at, titular_nombre,
+//                           whatsapp }. Sirve para recargar la página del link. `whatsapp` =
+//                           tenis_config.whatsapp_comprobantes (null = sin botón): la web arma el
+//                           link para mandar el comprobante por WhatsApp (migración 20261208000000).
+//                           La primera vez que pasa a esperar el comprobante, push a la gestión
+//                           ("Nueva reserva de invitado", data.type tenis_invitado_reserva).
 //   subir-comprobante     — { token, tipo ('jpg'|'png'|'pdf' o MIME), tamano (bytes) } URL firmada para
 //                           subir el archivo a tenis-comprobantes/<reserva_id>/<uuid>.<ext>.
 //   registrar-comprobante — { token, path } verifica el archivo subido y lo asocia a la reserva
-//                           (tenis_invitado_comprobante): queda pendiente de aprobación.
+//                           (tenis_invitado_comprobante): queda pendiente de aprobación. Push a la
+//                           gestión ("Comprobante para revisar", data.type tenis_comprobante_subido).
+//
+// Push a la gestión (perfiles de tenis_perfil_gestor: admin y subcomisión de tenis): sale de acá,
+// después de responder (EdgeRuntime.waitUntil) y sin reintentos; si falla, sólo se loguea y el
+// pedido del invitado no se entera. Se manda directo y no por la outbox tenis_avisos_gestores
+// porque tenis-cron sólo sabe armar el aviso de cancelación tardía y estos tienen que llegar en el
+// momento (el cron pasa cada 5 minutos).
 //
 // Seguridad:
 // - El token del mail son 32 bytes al azar (base64url). La base guarda sólo su SHA-256 y el token
@@ -90,6 +101,8 @@ import {
   parsearPedidoSemana,
   pathComprobanteValido,
   sumarDias,
+  textoPushComprobanteSubido,
+  textoPushInvitadoReserva,
   tiposBloquePublicos,
   tokenConForma,
   turnosLibresDia,
@@ -101,7 +114,14 @@ import {
   type TenisConfig,
   type TipoBloquePublico,
 } from '../_shared/tenisReglas.ts'
-import { cargarConfig, cargarHorarios } from '../_shared/tenisNotificar.ts'
+import {
+  cargarConfig,
+  cargarHorarios,
+  cargarInvitados,
+  cargarReservas,
+  perfilesGestoresTenis,
+  pushAPerfilesDetalle,
+} from '../_shared/tenisNotificar.ts'
 
 const ESTADOS_ACTIVOS = ['pendiente_confirmacion', 'pendiente_comprobante', 'confirmada', 'jugada']
 
@@ -277,6 +297,8 @@ function configPublica(cfg: TenisConfig, horarios: HorarioSemana[], tipos: TipoB
     precio_socio_dobles: cfg.precio_socio_dobles,
     precio_nosocio_single: cfg.precio_nosocio_single,
     precio_nosocio_dobles: cfg.precio_nosocio_dobles,
+    // Número del club para mandar el comprobante por WhatsApp (null = sin botón).
+    whatsapp_comprobantes: cfg.whatsapp_comprobantes,
     // Sin la tabla, no se manda: la web usa los tipos de sistema.
     ...(tipos ? { tipos_bloque: tipos } : {}),
   }
@@ -540,6 +562,18 @@ async function handleConfirmar(body: Record<string, unknown>): Promise<Response>
   const fin = new Date(String(r.fin ?? antes?.fin ?? ''))
   const cancha = typeof r.cancha_nombre === 'string' ? r.cancha_nombre : null
   const valido = !Number.isNaN(inicio.getTime())
+  const titularNombre = typeof r.titular_nombre === 'string' ? r.titular_nombre : null
+  const reservaId = (r.reserva_id as string | undefined) ?? antes?.id ?? null
+
+  // Sólo la confirmación que cambió el estado (una recarga del link no vuelve a avisar).
+  if (antes?.estado === 'pendiente_confirmacion' && reservaId && valido) {
+    await enSegundoPlano(avisarGestion('tenis_invitado_reserva', reservaId, textoPushInvitadoReserva({
+      titular_nombre: titularNombre,
+      cancha,
+      inicio,
+      faltaComprobante: r.estado === 'pendiente_comprobante',
+    })))
+  }
 
   return json({
     ok: true,
@@ -561,6 +595,9 @@ async function handleConfirmar(body: Record<string, unknown>): Promise<Response>
     total: Number(r.total ?? 0),
     alias: typeof r.alias === 'string' ? r.alias : cfg.alias_pago,
     comprobante_vence_at: r.comprobante_vence_at ?? null,
+    // Para el mensaje de WhatsApp ("Hola, soy …"): sólo lo ve quien tiene el link del mail.
+    titular_nombre: titularNombre,
+    whatsapp: cfg.whatsapp_comprobantes,
   })
 }
 
@@ -629,5 +666,64 @@ async function handleRegistrarComprobante(body: Record<string, unknown>): Promis
     if (errRm) console.error('tenis-invitados: no se pudo borrar el comprobante anterior:', errRm.message)
   }
 
+  await enSegundoPlano(avisarComprobanteSubido(r.id))
   return json({ ok: true, comprobante_estado: 'pendiente' })
+}
+
+// ─── Push a la gestión ────────────────────────────────────────────────────────
+
+type TipoAvisoGestion = 'tenis_invitado_reserva' | 'tenis_comprobante_subido'
+
+/** Push a cada perfil de la gestión de tenis. Nunca tira: un error sólo se loguea. */
+async function avisarGestion(tipo: TipoAvisoGestion, reservaId: string, texto: { title: string; body: string }): Promise<void> {
+  try {
+    const perfiles = await perfilesGestoresTenis()
+    if (!perfiles.length) return
+    const estados = await pushAPerfilesDetalle(perfiles.map((profileId) => ({
+      clave: `${reservaId}:${tipo}`,
+      profileId,
+      ...texto,
+      data: { type: tipo, reserva_id: reservaId },
+    })))
+    const cuenta = { entregado: 0, sin_dispositivo: 0, error: 0 }
+    for (const e of estados.values()) cuenta[e]++
+    console.info(`tenis-invitados: aviso ${tipo} a la gestión: ${JSON.stringify(cuenta)}`)
+  } catch (e) {
+    console.error(`tenis-invitados: aviso ${tipo} a la gestión:`, e instanceof Error ? e.message : String(e))
+  }
+}
+
+/** "Juan Pérez subió el comprobante · cancha 03 · sáb 5/12 10:00." con los datos de la base. */
+async function avisarComprobanteSubido(reservaId: string): Promise<void> {
+  try {
+    const [reserva] = await cargarReservas([reservaId])
+    if (!reserva) return
+    const invitados = reserva.titular_invitado_id ? await cargarInvitados([reserva.titular_invitado_id]) : new Map()
+    const inv = reserva.titular_invitado_id ? invitados.get(reserva.titular_invitado_id) : undefined
+    const nombre = inv ? `${inv.nombre ?? ''} ${inv.apellido ?? ''}`.trim() : null
+    await avisarGestion('tenis_comprobante_subido', reservaId, textoPushComprobanteSubido({
+      titular_nombre: nombre || null,
+      cancha: reserva.cancha,
+      inicio: reserva.inicio,
+    }))
+  } catch (e) {
+    console.error('tenis-invitados: aviso de comprobante a la gestión:', e instanceof Error ? e.message : String(e))
+  }
+}
+
+/**
+ * Corre la tarea después de responder (EdgeRuntime.waitUntil), así el invitado no espera el
+ * push. Sin EdgeRuntime (fuera de Supabase) se espera. Nunca tira.
+ */
+function enSegundoPlano(tarea: Promise<unknown>): Promise<void> {
+  const segura = tarea.then(
+    () => undefined,
+    (e) => console.error('tenis-invitados: segundo plano:', e instanceof Error ? e.message : String(e)),
+  )
+  const rt = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime
+  if (typeof rt?.waitUntil === 'function') {
+    rt.waitUntil(segura)
+    return Promise.resolve()
+  }
+  return segura
 }
