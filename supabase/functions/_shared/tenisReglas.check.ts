@@ -68,6 +68,18 @@ import {
   parsearAvisosGestores,
   textoCancelacionTardia,
 } from './tenisReglas.ts'
+import {
+  LIMITE_CONSULTA_IP,
+  TIPO_ITEM_RESERVA,
+  clavesLimiteConsulta,
+  dentroDeVista,
+  diasVistaInvitado,
+  itemsPublicos,
+  parsearPedidoSemana,
+  plazoInvitadoOk,
+  tiposBloquePublicos,
+  turnosLibresDia,
+} from './tenisReglas.ts'
 
 let casos = 0
 async function caso(nombre: string, fn: () => void | Promise<void>) {
@@ -703,6 +715,125 @@ await caso('aviso de cancelación: con motivo lo incluye, sin motivo queda el tu
   assert.match(html, /cancelar tu reserva del <strong>Sáb 29\/11 18:05 · cancha 01<\/strong>: Lluvia &amp; viento\.<\/p>/)
   assert.match(html, /la administración del club te devuelve el importe/)
   assert.match(htmlMailCancelacion('Ana', turno, null), /cancha 01<\/strong>\.<\/p>/)
+})
+
+// ─── Web de invitados como la vista del socio (P16) ───────────────────────────
+
+await caso('invitados: config trae dias_vista (default 7) y la vista es al menos anticipación + 1', () => {
+  assert.equal(CFG.dias_vista, 7)
+  assert.equal(diasVistaInvitado(CFG), 7)
+  assert.equal(diasVistaInvitado({ ...CFG, dias_vista: 2, anticipacion_dias: 4 }), 5)
+  const ahora = ar('2026-12-01T23:30')
+  assert.equal(dentroDeVista('2026-12-01', ahora, CFG), true)
+  assert.equal(dentroDeVista('2026-12-07', ahora, CFG), true)
+  assert.equal(dentroDeVista('2026-12-08', ahora, CFG), false)
+  assert.equal(dentroDeVista('2026-11-30', ahora, CFG), false)
+})
+
+await caso('invitados: plazo = el turno menos las horas del comprobante tiene que quedar después del hold', () => {
+  const ahora = ar('2026-12-01T10:00')
+  // 3 h de comprobante + 15 min de hold: 13:15 justo no alcanza, 13:30 sí.
+  assert.equal(plazoInvitadoOk(ar('2026-12-01T13:15'), ahora, CFG), false)
+  assert.equal(plazoInvitadoOk(ar('2026-12-01T13:30'), ahora, CFG), true)
+  assert.equal(plazoInvitadoOk(ar('2026-12-02T08:00'), ahora, CFG), true)
+})
+
+await caso('invitados: items públicos sin nombres, DNI ni ids; bloques con tipo, título y vigencia', () => {
+  const canchas = ['c1', 'c2']
+  const items = itemsPublicos('2026-12-02', [
+    {
+      cancha_id: 'c1', inicio: '2026-12-02T12:00:00+00:00', fin: '2026-12-02T13:00:00+00:00', id: 'r1',
+      jugadores: [{ nombre: 'PÉREZ, ANA', dni: '30123456' }], titular_socio_id: 's1', titulo: 'PÉREZ, ANA', comentario: 'x',
+    },
+    { cancha_id: 'otra', inicio: '2026-12-02T12:00:00Z', fin: '2026-12-02T13:00:00Z' }, // cancha inactiva
+    { cancha_id: 'c1', inicio: '2026-12-03T12:00:00Z', fin: '2026-12-03T13:00:00Z' }, // otro día
+    { cancha_id: 'c2', inicio: 'no', fin: '2026-12-02T13:00:00Z' },
+  ], [
+    // Puntual de todas las canchas, hasta la medianoche.
+    { id: 'b1', cancha_id: null, tipo: 'no_disponible', titulo: 'Lluvia', fecha: '2026-12-02', dia_semana: null,
+      hora_desde: '21:00:00', hora_hasta: '24:00:00', vigente_desde: null, vigente_hasta: null, creado_por: 'u1' },
+    // Fijo de los miércoles (2026-12-02 es miércoles) en c2.
+    { id: 'b2', cancha_id: 'c2', tipo: 'escuelita', titulo: null, fecha: null, dia_semana: 3,
+      hora_desde: '09:00', hora_hasta: '10:30', vigente_desde: '2026-11-01', vigente_hasta: null },
+    // Fijo fuera de vigencia y de otro día: no van.
+    { cancha_id: 'c1', tipo: 'clase', titulo: 'x', fecha: null, dia_semana: 3, hora_desde: '08:00', hora_hasta: '09:00', vigente_desde: '2026-12-03', vigente_hasta: null },
+    { cancha_id: 'c1', tipo: 'clase', titulo: 'x', fecha: null, dia_semana: 4, hora_desde: '08:00', hora_hasta: '09:00', vigente_desde: null, vigente_hasta: null },
+    { cancha_id: 'c1', tipo: 'clase', titulo: 'x', fecha: '2026-12-03', dia_semana: null, hora_desde: '08:00', hora_hasta: '09:00' },
+  ], canchas)
+  assert.deepEqual(items, [
+    { cancha_id: 'c1', inicio: '2026-12-02T12:00:00.000Z', fin: '2026-12-02T13:00:00.000Z', tipo: TIPO_ITEM_RESERVA, titulo: 'Reservado', recurrente: false },
+    { cancha_id: 'c2', inicio: '2026-12-02T12:00:00.000Z', fin: '2026-12-02T13:30:00.000Z', tipo: 'escuelita', titulo: null, recurrente: true },
+    { cancha_id: 'c1', inicio: '2026-12-03T00:00:00.000Z', fin: '2026-12-03T03:00:00.000Z', tipo: 'no_disponible', titulo: 'Lluvia', recurrente: false },
+    { cancha_id: 'c2', inicio: '2026-12-03T00:00:00.000Z', fin: '2026-12-03T03:00:00.000Z', tipo: 'no_disponible', titulo: 'Lluvia', recurrente: false },
+  ])
+  const texto = JSON.stringify(items)
+  for (const prohibido of ['PÉREZ', '30123456', 's1', 'r1', 'b1', 'u1', 'jugadores', 'comentario']) {
+    assert.equal(texto.includes(prohibido), false, prohibido)
+  }
+})
+
+await caso('invitados: tipos de bloque públicos (sólo clave, nombre, color, activo, orden)', () => {
+  assert.deepEqual(tiposBloquePublicos([
+    { clave: 'lluvia', nombre: 'Lluvia', color: 'celeste', sistema: false, activo: true, orden: 7, creado_por: 'u1' },
+    { clave: 'torneo', nombre: 'Torneo', color: 'coral', sistema: true, activo: false, orden: 1 },
+    { clave: '', nombre: 'x' },
+    null,
+  ]), [
+    { clave: 'torneo', nombre: 'Torneo', color: 'coral', activo: false, orden: 1 },
+    { clave: 'lluvia', nombre: 'Lluvia', color: 'celeste', activo: true, orden: 7 },
+  ])
+  assert.deepEqual(tiposBloquePublicos(null), [])
+})
+
+await caso('invitados: turnos libres del día por horario (solape, pasado, optimizador y plazo)', () => {
+  const cfg = configDelDia(CFG, { desde: '08:00', hasta: '11:00' })
+  const ocupados = [{ cancha_id: 'c1', inicio: ar('2026-12-02T09:00').toISOString(), fin: ar('2026-12-02T10:00').toISOString() }]
+  const ahora = ar('2026-12-01T12:00')
+  const turnos = turnosLibresDia({ fecha: '2026-12-02', modalidad: 'singles', canchaIds: ['c1', 'c2'], ocupados, ahora, cfg })
+  // Turnos de 1 h de 08:00 a 10:00. c1: 08:00 sí (pegado), 08:30 pisa, 09:xx pisa, 10:00 sí.
+  // c2 libre: 08:00 sí, 08:30 deja 30 min antes, 09:00 deja 1 h antes y 1 h después, 09:30 deja 30, 10:00 sí.
+  assert.deepEqual(turnos.map((t) => [horaLocal(t.inicio), t.canchas]), [
+    ['08:00', ['c1', 'c2']],
+    ['08:30', []],
+    ['09:00', ['c2']],
+    ['09:30', []],
+    ['10:00', ['c1', 'c2']],
+  ])
+  // Hoy: sin optimizador, pero el plazo del invitado (3 h + 15 min) y lo pasado sacan los primeros.
+  const hoy = turnosLibresDia({ fecha: '2026-12-02', modalidad: 'singles', canchaIds: ['c2'], ocupados: [], ahora: ar('2026-12-02T05:00'), cfg })
+  assert.deepEqual(hoy.map((t) => [horaLocal(t.inicio), t.canchas]), [
+    ['08:00', []], ['08:30', ['c2']], ['09:00', ['c2']], ['09:30', ['c2']], ['10:00', ['c2']],
+  ])
+  // Día cerrado: ningún turno.
+  assert.deepEqual(turnosLibresDia({ fecha: '2026-12-02', modalidad: 'dobles', canchaIds: ['c1'], ocupados: [], ahora, cfg: configDelDia(CFG, null) }), [])
+})
+
+await caso('invitados: pedido de semana (desde dentro de la vista, días 1–31, recorte al final)', () => {
+  const ahora = ar('2026-12-01T10:00')
+  assert.deepEqual(parsearPedidoSemana({ desde: '2026-12-01', dias: 7, modalidad: 'dobles' }, ahora, CFG), {
+    ok: true, modalidad: 'dobles',
+    fechas: ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07'],
+  })
+  const recortado = parsearPedidoSemana({ desde: '2026-12-06', dias: 7, modalidad: 'singles' }, ahora, CFG)
+  assert.deepEqual(recortado, { ok: true, modalidad: 'singles', fechas: ['2026-12-06', '2026-12-07'] })
+  // Sin días: los de la vista.
+  assert.equal((parsearPedidoSemana({ desde: '2026-12-01', modalidad: 'singles' }, ahora, CFG) as { fechas: string[] }).fechas.length, 7)
+  assert.deepEqual(parsearPedidoSemana({ desde: '2026-12-08', dias: 3, modalidad: 'singles' }, ahora, CFG), { ok: false, codigo: 'fuera_de_vista' })
+  assert.deepEqual(parsearPedidoSemana({ desde: '2026-11-30', dias: 3, modalidad: 'singles' }, ahora, CFG), { ok: false, codigo: 'fuera_de_vista' })
+  assert.deepEqual(parsearPedidoSemana({ desde: '2026-12-01', dias: 3, modalidad: 'x' }, ahora, CFG), { ok: false, codigo: 'modalidad_invalida' })
+  assert.deepEqual(parsearPedidoSemana({ desde: '2026-13-01', dias: 3, modalidad: 'singles' }, ahora, CFG), { ok: false, codigo: 'parametros' })
+  assert.deepEqual(parsearPedidoSemana({ desde: '2026-12-01', dias: 0, modalidad: 'singles' }, ahora, CFG), { ok: false, codigo: 'parametros' })
+  assert.deepEqual(parsearPedidoSemana({ desde: '2026-12-01', dias: 32, modalidad: 'singles' }, ahora, CFG), { ok: false, codigo: 'parametros' })
+  assert.deepEqual(parsearPedidoSemana({ desde: '2026-12-01', dias: 2.5, modalidad: 'singles' }, ahora, CFG), { ok: false, codigo: 'parametros' })
+  assert.equal(motivoTenis('fuera_de_vista'), 'Ese día todavía no se puede ver.')
+})
+
+await caso('invitados: límite de consultas por IP (HMAC, sin IP no hay límite)', async () => {
+  assert.deepEqual(await clavesLimiteConsulta(null, 'k'), [])
+  const [c] = await clavesLimiteConsulta('1.2.3.4', 'k')
+  const esperado = createHmac('sha256', 'k').update('consulta:1.2.3.4').digest('hex')
+  assert.deepEqual(c, { clave: `tenis:consulta:ip:${esperado}`, ...LIMITE_CONSULTA_IP })
+  assert.equal(c.clave.includes('1.2.3.4'), false)
 })
 
 console.log(`\n${casos} casos ok`)

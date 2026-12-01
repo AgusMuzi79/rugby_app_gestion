@@ -29,6 +29,8 @@ export interface TenisConfig {
   precio_socio_dobles: number
   precio_nosocio_single: number
   precio_nosocio_dobles: number
+  /** Días que se ven en la grilla; la vista real es al menos anticipacion_dias + 1 (diasVistaInvitado). */
+  dias_vista: number
 }
 
 // Mismos defaults que la tabla tenis_config.
@@ -50,6 +52,7 @@ export const TENIS_CONFIG_DEFAULT: TenisConfig = {
   precio_socio_dobles: 10000,
   precio_nosocio_single: 16000,
   precio_nosocio_dobles: 18000,
+  dias_vista: 7,
 }
 
 /** Mezcla una fila de tenis_config (o null) con los defaults; ignora campos con tipo inesperado. */
@@ -448,6 +451,7 @@ const MOTIVOS: Record<string, string> = {
   tipo_inexistente: 'Ese tipo de bloque ya no existe.',
   tipo_sistema: 'Los tipos fijos no se pueden cambiar ni borrar.',
   tipo_en_uso: 'Hay bloques con ese tipo: desactivalo en vez de borrarlo.',
+  fuera_de_vista: 'Ese día todavía no se puede ver.',
   hueco_invalido: 'Ese horario dejaría un hueco de menos de una hora en la cancha. Elegí uno pegado a otro turno o con al menos una hora libre.',
   // Sólo Edge Functions.
   limitado: 'Hiciste muchos pedidos seguidos. Probá de nuevo en un rato.',
@@ -1074,4 +1078,215 @@ export function mailDestino(x: unknown): string | null {
   const t = x.trim().toLowerCase()
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)) return null
   return t.endsWith('@uncas.local') ? null : t
+}
+
+// ─── Web pública de invitados: grilla y semana como la del socio (P16) ────────
+// La página es pública y sin sesión: nada de lo que sale de acá lleva nombres, DNI ni ids de
+// personas o reservas. Cada salida se arma campo por campo (lista blanca), nunca con un spread de
+// la fila de la base.
+
+/** Vista de la grilla: como tenis_dias_vista() en la base, al menos los días que se reservan. */
+export function diasVistaInvitado(cfg: TenisConfig): number {
+  const vista = Number.isInteger(cfg.dias_vista) && cfg.dias_vista > 0 ? cfg.dias_vista : 1
+  return Math.max(vista, cfg.anticipacion_dias + 1)
+}
+
+/** Hoy .. hoy + vista − 1 (día local). */
+export function dentroDeVista(fecha: string, ahora: Date, cfg: TenisConfig): boolean {
+  const hoy = fechaLocal(ahora)
+  return fecha >= hoy && fecha <= sumarDias(hoy, diasVistaInvitado(cfg) - 1)
+}
+
+/**
+ * Espejo de plazo_invitado (tenis_invitado_reservar): al turno, menos las horas del comprobante,
+ * le tiene que quedar más que el hold para confirmar por mail. false = la base lo rechazaría.
+ */
+export function plazoInvitadoOk(inicio: Date, ahora: Date, cfg: TenisConfig): boolean {
+  return inicio.getTime() - cfg.comprobante_horas_antes * 60 * MIN > ahora.getTime() + cfg.hold_min * MIN
+}
+
+/** `tipo` de una reserva en la grilla pública: todas iguales, sin origen ni dueño. */
+export const TIPO_ITEM_RESERVA = 'reserva'
+
+/** Lo único que la web pública ve de un turno ocupado. */
+export interface ItemPublico {
+  cancha_id: string
+  inicio: string
+  fin: string
+  tipo: string
+  titulo: string | null
+  recurrente: boolean
+}
+
+function isoValido(x: unknown): string | null {
+  if (typeof x !== 'string') return null
+  const d = new Date(x)
+  return Number.isNaN(d.getTime()) ? null : d.toISOString()
+}
+
+function textoNoVacio(x: unknown): string | null {
+  return typeof x === 'string' && x.trim() ? x.trim() : null
+}
+
+/**
+ * Bloques de `fecha` como en tenis_bloques_dia: puntuales de esa fecha y fijos de ese día de semana
+ * dentro de su vigencia; sin cancha = todas las activas; hora_hasta 24:00 = hasta la medianoche.
+ */
+function bloquesDelDia(fecha: string, bloques: unknown[], canchaIds: string[]): ItemPublico[] {
+  const out: ItemPublico[] = []
+  const dia = diaSemanaIso(fecha)
+  for (const x of bloques) {
+    if (!x || typeof x !== 'object') continue
+    const b = x as Record<string, unknown>
+    const fijo = b.dia_semana !== null && b.dia_semana !== undefined
+    if (fijo) {
+      if (Number(b.dia_semana) !== dia) continue
+      if (typeof b.vigente_desde === 'string' && fecha < b.vigente_desde.slice(0, 10)) continue
+      if (typeof b.vigente_hasta === 'string' && fecha > b.vigente_hasta.slice(0, 10)) continue
+    } else if (typeof b.fecha !== 'string' || b.fecha.slice(0, 10) !== fecha) {
+      continue
+    }
+    if (typeof b.hora_desde !== 'string' || typeof b.hora_hasta !== 'string' || typeof b.tipo !== 'string') continue
+    const inicio = instanteLocal(fecha, b.hora_desde)
+    const fin = b.hora_hasta.startsWith('24:') ? instanteLocal(sumarDias(fecha, 1), '00:00') : instanteLocal(fecha, b.hora_hasta)
+    if (Number.isNaN(inicio.getTime()) || Number.isNaN(fin.getTime()) || fin <= inicio) continue
+    const destino = typeof b.cancha_id === 'string' ? (canchaIds.includes(b.cancha_id) ? [b.cancha_id] : []) : canchaIds
+    for (const cancha_id of destino) {
+      out.push({
+        cancha_id,
+        inicio: inicio.toISOString(),
+        fin: fin.toISOString(),
+        tipo: b.tipo,
+        titulo: textoNoVacio(b.titulo),
+        recurrente: fijo,
+      })
+    }
+  }
+  return out
+}
+
+/**
+ * Turnos ocupados de `fecha` para la web pública: las reservas vivas como "Reservado" (sin
+ * jugadores, titular ni ids) y los bloques con su tipo y título. Sólo canchas activas
+ * (`canchaIds`, en orden); ordenados por inicio y cancha.
+ */
+export function itemsPublicos(fecha: string, reservas: unknown[], bloques: unknown[], canchaIds: string[]): ItemPublico[] {
+  const items: ItemPublico[] = []
+  const desdeDia = instanteLocal(fecha, '00:00').toISOString()
+  const hastaDia = instanteLocal(sumarDias(fecha, 1), '00:00').toISOString()
+  for (const x of reservas) {
+    if (!x || typeof x !== 'object') continue
+    const r = x as Record<string, unknown>
+    const inicio = isoValido(r.inicio)
+    const fin = isoValido(r.fin)
+    if (typeof r.cancha_id !== 'string' || !canchaIds.includes(r.cancha_id) || !inicio || !fin) continue
+    // Sólo lo que toca ese día (la acción `semana` pasa las reservas de varios días).
+    if (inicio >= hastaDia || fin <= desdeDia) continue
+    items.push({ cancha_id: r.cancha_id, inicio, fin, tipo: TIPO_ITEM_RESERVA, titulo: 'Reservado', recurrente: false })
+  }
+  items.push(...bloquesDelDia(fecha, bloques, canchaIds))
+  const orden = new Map(canchaIds.map((id, i) => [id, i]))
+  return items.sort((a, b) => a.inicio.localeCompare(b.inicio) || (orden.get(a.cancha_id) ?? 0) - (orden.get(b.cancha_id) ?? 0))
+}
+
+/** Tipo de bloque para la leyenda pública (tenis_tipos_bloque), en orden. */
+export interface TipoBloquePublico {
+  clave: string
+  nombre: string
+  color: string
+  activo: boolean
+  orden: number
+}
+
+export function tiposBloquePublicos(filas: unknown): TipoBloquePublico[] {
+  if (!Array.isArray(filas)) return []
+  return filas
+    .flatMap((x): TipoBloquePublico[] => {
+      if (!x || typeof x !== 'object') return []
+      const t = x as Record<string, unknown>
+      const clave = textoNoVacio(t.clave)
+      if (!clave) return []
+      return [{
+        clave,
+        nombre: textoNoVacio(t.nombre) ?? clave,
+        color: typeof t.color === 'string' ? t.color : '',
+        activo: t.activo !== false,
+        orden: Number.isFinite(Number(t.orden)) ? Number(t.orden) : 0,
+      }]
+    })
+    .sort((a, b) => a.orden - b.orden || a.clave.localeCompare(b.clave))
+}
+
+/** Un horario de inicio del día y las canchas donde un invitado lo puede reservar. */
+export interface TurnoDia {
+  inicio: Date
+  canchas: string[]
+}
+
+/**
+ * Cada inicio posible del día (de la apertura al cierre menos la duración, de a modulo_min) con las
+ * canchas donde la reserva de un invitado pasaría: no empezó, no pisa nada, no deja un hueco
+ * inválido (optimizador, salvo hoy) y da el plazo del invitado. `cfg` = la del día (configDelDia).
+ * No mira la anticipación: un día que sólo se mira también muestra su disponibilidad.
+ */
+export function turnosLibresDia(p: {
+  fecha: string
+  modalidad: Modalidad
+  canchaIds: string[]
+  ocupados: { cancha_id: string; inicio: Date | string; fin: Date | string }[]
+  ahora: Date
+  cfg: TenisConfig
+}): TurnoDia[] {
+  const { fecha, modalidad, canchaIds, ocupados, ahora, cfg } = p
+  const paso = Math.max(5, cfg.modulo_min) * MIN
+  const primero = instanteLocal(fecha, cfg.hora_desde).getTime()
+  const ultimo = instanteLocal(fecha, cfg.hora_hasta).getTime() - duracionMin(modalidad, cfg) * MIN
+  const porCancha = new Map(canchaIds.map((id) => [id, ocupados.filter((o) => o.cancha_id === id)]))
+  const turnos: TurnoDia[] = []
+  for (let t = primero; t <= ultimo; t += paso) {
+    const inicio = new Date(t)
+    const fin = finTurno(inicio, modalidad, cfg).getTime()
+    const sePuede = t > ahora.getTime() && plazoInvitadoOk(inicio, ahora, cfg)
+    const canchas = !sePuede ? [] : canchaIds.filter((id) => {
+      const suyos = porCancha.get(id) ?? []
+      const pisa = suyos.some((o) => new Date(o.inicio).getTime() < fin && new Date(o.fin).getTime() > t)
+      return !pisa && dejaHuecoValido(inicio, modalidad, suyos, ahora, cfg)
+    })
+    turnos.push({ inicio, canchas })
+  }
+  return turnos
+}
+
+/**
+ * Pedido de la acción `semana`: `desde` dentro de la vista, 1–31 días (sin `dias`, los de la
+ * vista), recortado al último día de la vista.
+ */
+export function parsearPedidoSemana(
+  body: Record<string, unknown>,
+  ahora: Date,
+  cfg: TenisConfig,
+): { ok: true; fechas: string[]; modalidad: Modalidad } | { ok: false; codigo: string } {
+  if (!fechaValida(body.desde)) return { ok: false, codigo: 'parametros' }
+  if (!esModalidad(body.modalidad)) return { ok: false, codigo: 'modalidad_invalida' }
+  const vista = diasVistaInvitado(cfg)
+  const dias = body.dias === undefined || body.dias === null ? vista : body.dias
+  if (typeof dias !== 'number' || !Number.isInteger(dias) || dias < 1 || dias > 31) return { ok: false, codigo: 'parametros' }
+  if (!dentroDeVista(body.desde, ahora, cfg)) return { ok: false, codigo: 'fuera_de_vista' }
+  const ultimo = sumarDias(fechaLocal(ahora), vista - 1)
+  const fechas: string[] = []
+  for (let i = 0; i < dias; i++) {
+    const f = sumarDias(body.desde, i)
+    if (f > ultimo) break
+    fechas.push(f)
+  }
+  return { ok: true, fechas, modalidad: body.modalidad }
+}
+
+// Consultas de la grilla pública (`semana`): quien mira la semana pide pocas por minuto.
+export const LIMITE_CONSULTA_IP: Limite = { ventanaSegundos: 600, maximo: 60 }
+
+/** Clave HMAC por IP para las consultas; sin IP confiable no hay límite (igual que en `reservar`). */
+export async function clavesLimiteConsulta(ip: string | null, claveHmac: string): Promise<ClaveLimite[]> {
+  if (!ip) return []
+  return [{ clave: `tenis:consulta:ip:${await hmacHex(claveHmac, `consulta:${ip}`)}`, ...LIMITE_CONSULTA_IP }]
 }
