@@ -3,7 +3,7 @@ import { supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/authStore'
 import { FEATURES } from '@/constants/features'
 import {
-  esGestorTenis, parsearAjustesCobro, parsearCheckin, parsearComprobantes, parsearDisponibilidad, parsearResultadoReserva, parsearSanciones,
+  esGestorTenis, esSubcoSoloTenis, parsearAjustesCobro, parsearCheckin, parsearComprobantes, parsearDisponibilidad, parsearResultadoReserva, parsearSanciones,
   parsearTiposBloque,
   type AjusteCobro, type Checkin, type ComprobantePendiente, type Disponibilidad, type Infraccion, type JugadorEntrada, type Modalidad, type Suspension,
   type ResultadoReserva, type TenisConfig, type TipoBloque, type TipoBloqueDef,
@@ -21,10 +21,9 @@ import { ERROR_CARGA_TENIS, gestionTenis, rpcTenis, type ResultadoTenis } from '
 
 // ─── ¿Es gestor? ──────────────────────────────────────────────────────────────
 
-// null mientras carga. Con FEATURES.tenis apagado no consulta y da false.
-export function useEsGestorTenis(): boolean | null {
+// profiles.deporte of the logged-in account (undefined while loading).
+function useDeportePerfil(): string | null | undefined {
   const userId = useAuthStore(s => s.session?.user.id)
-  const roles  = useAuthStore(s => s.roles)
   const [deporte, setDeporte] = useState<string | null | undefined>(undefined)
 
   // Otra cuenta (cerrar sesión y entrar con otra): el deporte de la anterior
@@ -37,11 +36,24 @@ export function useEsGestorTenis(): boolean | null {
       .then(({ data }) => { if (vigente) setDeporte(data?.deporte ?? null) }, () => { if (vigente) setDeporte(null) })
     return () => { vigente = false }
   }, [userId])
+  return deporte
+}
 
+// null mientras carga. Con FEATURES.tenis apagado no consulta y da false.
+export function useEsGestorTenis(): boolean | null {
+  const roles = useAuthStore(s => s.roles)
+  const deporte = useDeportePerfil()
   if (!FEATURES.tenis) return false
   if (roles.includes('admin')) return true
   if (deporte === undefined) return null
   return esGestorTenis({ roles, deporte })
+}
+
+// Subcomisión sólo de tenis (no admin): oculta Eventos y Crónica. false mientras carga.
+export function useEsSubcoSoloTenis(): boolean {
+  const roles = useAuthStore(s => s.roles)
+  const deporte = useDeportePerfil()
+  return deporte !== undefined && esSubcoSoloTenis({ roles, deporte })
 }
 
 // ─── Grilla del día ───────────────────────────────────────────────────────────

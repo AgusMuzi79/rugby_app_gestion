@@ -22,7 +22,7 @@ import {
   diaSemanaIso,
   diasReservables,
   duracionTexto,
-  esGestorTenis,
+  esGestorTenis, esSubcoSoloTenis,
   esFechaValida,
   estiloItem,
   fechaArgentina,
@@ -678,6 +678,14 @@ caso('gestor de tenis: admin o subcomisión con deporte tenis', () => {
   assert.equal(esGestorTenis({ roles: ['subcomision'], deporte: 'tenis' }), true)
   assert.equal(esGestorTenis({ roles: ['subcomision'], deporte: 'rugby' }), false)
   assert.equal(esGestorTenis({ roles: ['canchero'], deporte: 'tenis' }), false)
+})
+
+caso('subcomisión sólo de tenis: oculta Eventos y Crónica (admin no)', () => {
+  assert.equal(esSubcoSoloTenis({ roles: ['socio', 'subcomision'], deporte: 'tenis' }), true)
+  assert.equal(esSubcoSoloTenis({ roles: ['subcomision', 'admin'], deporte: 'tenis' }), false)
+  assert.equal(esSubcoSoloTenis({ roles: ['subcomision'], deporte: 'rugby' }), false)
+  assert.equal(esSubcoSoloTenis({ roles: ['subcomision'], deporte: null }), false)
+  assert.equal(esSubcoSoloTenis({ roles: ['socio'], deporte: 'tenis' }), false)
 })
 
 caso('AVISO_SANCIONES: avisa de sanciones, suspensión y que paga el titular', () => {
