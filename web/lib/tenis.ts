@@ -22,6 +22,9 @@ export type TenisConfig = {
   // Days shown in the grid (today .. today + n − 1). 0 = the function did not
   // send it (older one): diasDeVista falls back to anticipacion_dias + 1.
   dias_vista: number
+  // Club WhatsApp that receives transfer receipts (digits with country code).
+  // null = no "send by WhatsApp" button.
+  whatsapp_comprobantes: string | null
 }
 
 // Defaults of tenis_config (shared contract). The function's `config` wins.
@@ -39,6 +42,7 @@ export const CONFIG_DEFAULT: TenisConfig = {
   precio_nosocio_single: 16000,
   precio_nosocio_dobles: 18000,
   dias_vista: 0,
+  whatsapp_comprobantes: null,
 }
 
 // Each server value replaces the default only when it has the right type
@@ -60,6 +64,7 @@ export function configDesde(parcial: Partial<TenisConfig> | null | undefined): T
   // Postgres `time` comes as "08:00:00".
   c.hora_desde = c.hora_desde.slice(0, 5)
   c.hora_hasta = c.hora_hasta.slice(0, 5)
+  c.whatsapp_comprobantes = normalizarWhatsapp(c.whatsapp_comprobantes)
   return c
 }
 
@@ -368,6 +373,48 @@ export function validarComprobante(f: { type: string; size: number }): string | 
   if (!COMPROBANTE_TIPOS[f.type]) return 'El comprobante tiene que ser una foto (JPG o PNG) o un PDF.'
   if (f.size > COMPROBANTE_MAX_BYTES) return 'El archivo pesa más de 5 MB.'
   return null
+}
+
+// ---------- receipt by WhatsApp ----------
+
+// Same rule as normalizarWhatsapp in tenis-invitados (_shared/tenisReglas.ts):
+// digits only with country code, 8 to 15; spaces, dashes, parentheses and a
+// leading "+" are dropped. Anything else is null (no button).
+export function normalizarWhatsapp(x: unknown): string | null {
+  if (typeof x !== 'string') return null
+  const digitos = x.trim().replace(/^\+/, '').replace(/[\s\-()]/g, '')
+  return /^\d{8,15}$/.test(digitos) ? digitos : null
+}
+
+// Prefilled message so the club can match the receipt with the booking.
+// Day and time are the booked grid slot (Argentina), as the manager sees it.
+export function mensajeWhatsappComprobante(r: {
+  nombre: string | null
+  cancha: string | null
+  inicio: string | null
+  modalidad: Modalidad | null
+  total: number | null
+}): string {
+  const nombre = r.nombre?.trim()
+  const partes = [nombre ? `Hola, soy ${nombre}.` : 'Hola.']
+  let reserva = r.cancha ? `Reservé la cancha ${r.cancha}` : 'Reservé una cancha de tenis'
+  const inicio = r.inicio ? new Date(r.inicio) : null
+  if (inicio && !Number.isNaN(inicio.getTime())) {
+    const l = local(inicio).toISOString()
+    const fecha = l.slice(0, 10)
+    const dia = DIAS[new Date(fecha + 'T12:00:00Z').getUTCDay()]
+    reserva += ` el ${dia} ${Number(fecha.slice(8, 10))}/${Number(fecha.slice(5, 7))} a las ${l.slice(11, 16)}`
+  }
+  if (r.modalidad) reserva += ` (${r.modalidad})`
+  if (typeof r.total === 'number' && Number.isFinite(r.total)) reserva += `, total ${formatearPrecio(r.total)}`
+  partes.push(`${reserva}.`, 'Te mando el comprobante de la transferencia.')
+  return partes.join(' ')
+}
+
+// https://wa.me/<number>?text=<message>; null without a valid number.
+export function linkWhatsapp(numero: string | null | undefined, mensaje: string): string | null {
+  const n = normalizarWhatsapp(numero)
+  return n ? `https://wa.me/${n}?text=${encodeURIComponent(mensaje)}` : null
 }
 
 // ---------- error copy ----------

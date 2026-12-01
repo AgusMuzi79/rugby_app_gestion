@@ -3,7 +3,9 @@ import { View, Text, Modal, Image, TextInput, ScrollView, ActivityIndicator, Lin
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { colors, fonts } from '@/constants/theme'
 import { ErrorCarga } from '@/components/shared/ErrorCarga'
-import { accionesTenis, useAjustesCobro, useComprobantesPendientes, type ComprobantePendiente } from '@/hooks/useTenisGestor'
+import {
+  accionesTenis, useAjustesCobro, useComprobantesPendientes, useComprobantesSinSubir, useEsGestorTenis, type ComprobantePendiente,
+} from '@/hooks/useTenisGestor'
 import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus'
 import { etiquetaDiaCorta, fechaArgentina, horaArgentina, inicioReal } from '@/lib/tenis'
 import { formatMonto } from '@/lib/formatoMonto'
@@ -14,12 +16,18 @@ import { Aviso, BarraModal, Boton, estilosTenis } from './ui'
 // esperan revisión: ver la imagen, aprobar o rechazar con motivo (el rechazo
 // le manda un mail al invitado con ese motivo). Arriba, los ajustes de cobro
 // pendientes (devoluciones / diferencias de reservas editadas o corregidas).
+// Abajo, sólo para la gestora, las reservas que esperan el comprobante sin uno
+// subido: si se lo mandaron por WhatsApp, la confirma desde acá (mismo cambio y
+// mismo mail que aprobar uno subido).
 
 export function ComprobantesPendientes() {
   const { lista, loading, error, refetch: refetchComprobantes } = useComprobantesPendientes()
   const ajustes = useAjustesCobro()
   const refetchAjustes = ajustes.refetch
-  const refetch = useCallback(() => { refetchComprobantes(); refetchAjustes() }, [refetchComprobantes, refetchAjustes])
+  const esGestor = useEsGestorTenis() === true
+  const sinSubir = useComprobantesSinSubir(esGestor)
+  const refetchSinSubir = sinSubir.refetch
+  const refetch = useCallback(() => { refetchComprobantes(); refetchAjustes(); refetchSinSubir() }, [refetchComprobantes, refetchAjustes, refetchSinSubir])
   useRefreshOnFocus(refetch)
   const [imagen, setImagen] = useState<string | null>(null)
   const [abriendo, setAbriendo] = useState<string | null>(null)
@@ -52,6 +60,27 @@ export function ComprobantesPendientes() {
       { text: 'No', style: 'cancel' },
       { text: 'Aprobar', onPress: () => { resolver(c, true, null) } },
     ])
+  }
+
+  function recibidoPorWhatsapp(c: ComprobantePendiente) {
+    Alert.alert(
+      'Comprobante por WhatsApp',
+      `¿Te llegó por WhatsApp el comprobante de ${c.titular} por ${formatMonto(c.total)}? La reserva queda confirmada y le avisamos por mail.`,
+      [
+        { text: 'No', style: 'cancel' },
+        {
+          text: 'Confirmar',
+          onPress: async () => {
+            setResolviendo(c.reserva_id)
+            setErrorAccion(null)
+            const r = await accionesTenis.comprobanteWhatsapp(c.reserva_id)
+            setResolviendo(null)
+            if (!r.ok) { setErrorAccion(r.mensaje); return }
+            refetch()
+          },
+        },
+      ],
+    )
   }
 
   async function confirmarRechazo() {
@@ -106,6 +135,31 @@ export function ComprobantesPendientes() {
         </View>
       ))}
 
+      {esGestor && (sinSubir.error || sinSubir.lista.length > 0) && (
+        <View style={s.seccion}>
+          <Text style={estilosTenis.label}>ESPERANDO EL COMPROBANTE</Text>
+          <Text style={estilosTenis.mutedCard}>Todavía no subieron nada. Si te lo mandaron por WhatsApp, confirmalo acá.</Text>
+          {sinSubir.error && <ErrorCarga mensaje={sinSubir.error} onReintentar={refetchSinSubir} />}
+        </View>
+      )}
+      {esGestor && sinSubir.lista.map(c => (
+        <View key={c.reserva_id} style={[estilosTenis.card, s.card]}>
+          <Text style={s.titular}>{c.titular}</Text>
+          {!!c.email && <Text style={estilosTenis.mutedCard}>{c.email}</Text>}
+          <Text style={estilosTenis.textoCard}>
+            Cancha {c.cancha} · {etiquetaDiaCorta(fechaArgentina(c.inicio))} · {inicioReal(c.inicio)} a {horaArgentina(c.fin)} · {c.modalidad === 'dobles' ? 'Dobles' : 'Singles'}
+          </Text>
+          <Text style={estilosTenis.textoCard}>Total {formatMonto(c.total)}</Text>
+          {c.comprobante_estado === 'rechazado' && (
+            <Text style={estilosTenis.mutedCard}>Rechazaste el que subió{c.motivo ? `: ${c.motivo}` : ''}</Text>
+          )}
+          {c.vence_at && (
+            <Text style={estilosTenis.mutedCard}>Si no llega antes del {etiquetaDiaCorta(fechaArgentina(c.vence_at))} a las {horaArgentina(c.vence_at)}, se cancela</Text>
+          )}
+          <Boton texto="RECIBÍ EL COMPROBANTE POR WHATSAPP" cargando={resolviendo === c.reserva_id} onPress={() => recibidoPorWhatsapp(c)} />
+        </View>
+      ))}
+
       <Modal visible={imagen !== null} animationType="fade" onRequestClose={() => setImagen(null)}>
         <SafeAreaView style={estilosTenis.sheet}>
           <BarraModal titulo="COMPROBANTE" onCerrar={() => setImagen(null)} />
@@ -141,6 +195,7 @@ const s = StyleSheet.create({
   contenido: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 60 },
   cargando:  { marginVertical: 24 },
   errorAjustes: { marginBottom: 12 },
+  seccion:   { marginTop: 12, marginBottom: 8, gap: 4 },
   card:      { marginBottom: 12 },
   titular:   { fontFamily: fonts.label, fontSize: 16, letterSpacing: 1, color: colors.oro },
   acciones:  { flexDirection: 'row', gap: 12 },

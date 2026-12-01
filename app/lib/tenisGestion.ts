@@ -624,3 +624,25 @@ export function mensajeCambioHorario(err: unknown, porDefecto: string): string {
   }
   return mensajeErrorTenis(err, porDefecto)
 }
+
+// ─── Comprobantes por WhatsApp (migración 20261208000000) ─────────────────────
+
+// WhatsApp del club para los comprobantes de invitados: sólo dígitos con código
+// de país, de 8 a 15 (como el check de tenis_config.whatsapp_comprobantes). Se
+// aceptan espacios, guiones, paréntesis y un "+" adelante. Vacío = sin botón.
+export function validarWhatsapp(textoIngresado: string): { ok: true; valor: string | null } | { ok: false; mensaje: string } {
+  const t = textoIngresado.trim()
+  if (!t) return { ok: true, valor: null }
+  const digitos = t.replace(/^\+/, '').replace(/[\s\-()]/g, '')
+  if (!/^\d{8,15}$/.test(digitos)) {
+    return { ok: false, mensaje: 'El WhatsApp va con código de país y sólo números, ej. 5492494123456.' }
+  }
+  return { ok: true, valor: digitos }
+}
+
+// La gestora puede dar por recibido un comprobante que le llegó por WhatsApp
+// mientras la reserva espera el comprobante y no hay uno subido para revisar
+// (igual que tenis_comprobante_whatsapp en la base, que es quien decide).
+export function puedeConfirmarPorWhatsapp(r: { estado: string | null | undefined; comprobante_estado: string | null | undefined }): boolean {
+  return r.estado === 'pendiente_comprobante' && (r.comprobante_estado == null || r.comprobante_estado === 'rechazado')
+}

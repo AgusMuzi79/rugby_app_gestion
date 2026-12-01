@@ -47,6 +47,9 @@ export interface TenisConfig {
   // Horario de cada día de la semana (tenis_horarios). [] = el servidor no lo
   // mandó: cada día usa hora_desde/hora_hasta.
   horarios:                HorarioDia[]
+  // WhatsApp del club para que los invitados manden el comprobante (dígitos
+  // con código de país). null = sin botón en la web.
+  whatsapp_comprobantes:   string | null
 }
 
 // Una fila de tenis_horarios (ISO 1 = lunes … 7 = domingo); activo = false:
@@ -88,6 +91,7 @@ export const CONFIG_DEFECTO: TenisConfig = {
   bloquear_morosos: true,
   dias_vista: 7,
   horarios: [],
+  whatsapp_comprobantes: null,
 }
 
 export interface Cancha {
@@ -281,6 +285,7 @@ export function parsearConfig(raw: unknown): TenisConfig {
   for (const k of numericos) c[k] = numero(raw[k], c[k])
   if (typeof raw.alias_pago === 'string') c.alias_pago = raw.alias_pago
   if (typeof raw.bloquear_morosos === 'boolean') c.bloquear_morosos = raw.bloquear_morosos
+  if (typeof raw.whatsapp_comprobantes === 'string') c.whatsapp_comprobantes = raw.whatsapp_comprobantes
   c.horarios = parsearHorariosConfig(raw.horarios)
   return c
 }
@@ -449,7 +454,9 @@ export function parsearMisReservas(raw: unknown): MiReserva[] {
 }
 
 // tenis_comprobantes_pendientes(): resumen staff + comprobante_path y el
-// titular invitado {invitado_id, nombre, dni, email}.
+// titular invitado {invitado_id, nombre, dni, email}. Mismo formato que
+// tenis_comprobantes_sin_subir() (20261208000000): reservas esperando el
+// comprobante sin uno subido para revisar (lo pueden mandar por WhatsApp).
 export interface ComprobantePendiente {
   reserva_id: string
   cancha:     string
@@ -461,6 +468,11 @@ export interface ComprobantePendiente {
   email:      string | null
   total:      number
   vence_at:   string | null
+  // Hay un archivo subido (comprobante_path).
+  subido:     boolean
+  // null = todavía no mandó nada; 'rechazado' = se rechazó el que subió.
+  comprobante_estado: string | null
+  motivo:     string | null
 }
 
 export function parsearComprobantes(raw: unknown): ComprobantePendiente[] {
@@ -481,6 +493,9 @@ export function parsearComprobantes(raw: unknown): ComprobantePendiente[] {
       email:      texto(t.email),
       total:      numero(o.total),
       vence_at:   texto(o.comprobante_vence_at),
+      subido:     !!texto(o.comprobante_path),
+      comprobante_estado: texto(o.comprobante_estado),
+      motivo:     texto(o.comprobante_motivo),
     } satisfies ComprobantePendiente]
   })
 }

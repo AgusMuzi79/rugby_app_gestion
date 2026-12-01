@@ -9,6 +9,7 @@ import {
   type ItemGrilla, type JugadorGrilla, type TenisConfig,
 } from '@/lib/tenis'
 import { formatMonto } from '@/lib/formatoMonto'
+import { puedeConfirmarPorWhatsapp } from '@/lib/tenisGestion'
 import { CambiarHorario, TITULO_CAMBIAR_HORARIO } from './CambiarHorario'
 import { CorregirJugadores } from './CorregirJugadores'
 import { HistorialReserva } from './HistorialReserva'
@@ -19,7 +20,8 @@ import { Aviso, BarraModal, Boton, estilosTenis } from './ui'
 // jugadores con su cargo, cobro y check-in; corregir jugadores. Canchero:
 // extensión. Gestor: cambiar el horario o la cancha (alargar o acortar el turno
 // reemplaza a la extensión), cancelar la reserva (con motivo), ver su historial
-// y cobrar el cargo del no-show. Bloque (sólo gestor): editarlo (fijo o puntual) o borrarlo.
+// y cobrar el cargo del no-show; si un invitado le mandó el comprobante por
+// WhatsApp, darlo por recibido. Bloque (sólo gestor): editarlo (fijo o puntual) o borrarlo.
 
 const COMPROBANTE: Record<string, string> = {
   pendiente: 'Comprobante pendiente de revisar',
@@ -108,6 +110,18 @@ export function DetalleItem({ item, canchaNombre, config, esGestor, onCerrar, on
     correr(`saldar-${j.id}`, () => accionesTenis.cobroMarcar(j.id, true), true)
   }
 
+  function recibidoPorWhatsapp() {
+    if (!item.reserva_id) return
+    Alert.alert(
+      'Comprobante por WhatsApp',
+      '¿Te llegó por WhatsApp el comprobante de esta reserva? Queda confirmada y le avisamos al invitado por mail.',
+      [
+        { text: 'No', style: 'cancel' },
+        { text: 'Confirmar', onPress: () => correr('whatsapp', () => accionesTenis.comprobanteWhatsapp(item.reserva_id as string), true) },
+      ],
+    )
+  }
+
   function extender(minutos: number) {
     if (!item.reserva_id || !item.cancha_id) return
     const hasta = new Date(Date.parse(item.fin) + minutos * 60_000).toISOString()
@@ -141,6 +155,8 @@ export function DetalleItem({ item, canchaNombre, config, esGestor, onCerrar, on
     && ['confirmada', 'pendiente_comprobante'].includes(item.estado ?? '')
   const cancelable = esGestor && !!item.reserva_id && Date.parse(item.fin) > Date.now()
     && ['confirmada', 'pendiente_comprobante', 'pendiente_confirmacion'].includes(item.estado ?? '')
+  // Gestor: invitado esperando el comprobante sin uno subido para revisar (tenis_comprobante_whatsapp).
+  const porWhatsapp = esGestor && !!item.reserva_id && puedeConfirmarPorWhatsapp({ estado: item.estado, comprobante_estado: item.comprobante_estado })
 
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onCerrar}>
@@ -216,6 +232,9 @@ export function DetalleItem({ item, canchaNombre, config, esGestor, onCerrar, on
                     </>
                   )}
                 </>
+              )}
+              {porWhatsapp && (
+                <Boton texto="RECIBÍ EL COMPROBANTE POR WHATSAPP" cargando={ocupado === 'whatsapp'} onPress={recibidoPorWhatsapp} />
               )}
               {movible && <Boton texto={TITULO_CAMBIAR_HORARIO} variante="secundario" onPress={() => setMoviendo(true)} />}
               {item.reserva_id && <Boton texto="VER HISTORIAL" variante="secundario" onPress={() => setViendoHistorial(true)} />}

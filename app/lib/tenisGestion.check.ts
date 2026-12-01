@@ -35,6 +35,8 @@ import {
   hayCambioHorario,
   mensajeCambioHorario,
   validarCambioHorario,
+  puedeConfirmarPorWhatsapp,
+  validarWhatsapp,
 } from './tenisGestion'
 
 let casos = 0
@@ -358,6 +360,27 @@ caso('cambio de horario: mensajes de error para la gestora', () => {
   assert.equal(mensajeCambioHorario(pg('turno_ocupado'), 'x'), 'Ese horario ya está ocupado. Elegí otro.')
   assert.equal(mensajeCambioHorario(pg('bloqueado'), 'x'), 'La cancha no está disponible en ese horario.')
   assert.equal(mensajeCambioHorario(null, 'x'), 'x')
+})
+
+caso('WhatsApp para comprobantes: dígitos con código de país; vacío = sin botón', () => {
+  assert.deepEqual(validarWhatsapp(''), { ok: true, valor: null })
+  assert.deepEqual(validarWhatsapp('   '), { ok: true, valor: null })
+  assert.deepEqual(validarWhatsapp('5492494123456'), { ok: true, valor: '5492494123456' })
+  assert.deepEqual(validarWhatsapp('+54 9 2494 12-3456'), { ok: true, valor: '5492494123456' })
+  const malo = validarWhatsapp('2494123')
+  assert.equal(malo.ok, false)
+  assert.equal(!malo.ok && malo.mensaje, 'El WhatsApp va con código de país y sólo números, ej. 5492494123456.')
+  assert.equal(validarWhatsapp('54 9 abc').ok, false)
+  assert.equal(validarWhatsapp('1234567890123456').ok, false)
+})
+
+caso('confirmar comprobante por WhatsApp: esperando comprobante y sin uno subido para revisar', () => {
+  assert.equal(puedeConfirmarPorWhatsapp({ estado: 'pendiente_comprobante', comprobante_estado: null }), true)
+  assert.equal(puedeConfirmarPorWhatsapp({ estado: 'pendiente_comprobante', comprobante_estado: 'rechazado' }), true)
+  assert.equal(puedeConfirmarPorWhatsapp({ estado: 'pendiente_comprobante', comprobante_estado: 'pendiente' }), false)
+  assert.equal(puedeConfirmarPorWhatsapp({ estado: 'pendiente_comprobante', comprobante_estado: 'aprobado' }), false)
+  assert.equal(puedeConfirmarPorWhatsapp({ estado: 'confirmada', comprobante_estado: null }), false)
+  assert.equal(puedeConfirmarPorWhatsapp({ estado: null, comprobante_estado: null }), false)
 })
 
 console.log(`tenisGestion.check.ts: ${casos} casos OK`)

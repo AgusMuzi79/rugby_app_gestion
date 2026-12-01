@@ -19,6 +19,7 @@ import {
   lineaAhora, nivelCalor, paginar, parsearItems, parsearSemana, parsearTiposBloque, posicionItem, reservasPorCancha,
   textoDisponibles, textoItem, vecinosDia,
 } from './tenis'
+import { linkWhatsapp, mensajeWhatsappComprobante, normalizarWhatsapp } from './tenis'
 
 let casos = 0
 function caso(nombre: string, fn: () => void) {
@@ -466,6 +467,39 @@ caso('week: heat level, copy, parse and pages', () => {
   assert.deepEqual(paginar([1, 2, 3, 4, 5, 6, 7], 3), [[1, 2, 3], [4, 5, 6], [7]])
   assert.equal(esAccionDesconocida('Acción desconocida'), true)
   assert.equal(esAccionDesconocida('No hay conexión.'), false)
+})
+
+caso('WhatsApp for receipts: digits with country code (same rule as tenis-invitados)', () => {
+  assert.equal(normalizarWhatsapp('5492494123456'), '5492494123456')
+  assert.equal(normalizarWhatsapp('+54 9 2494 12-3456'), '5492494123456')
+  assert.equal(normalizarWhatsapp(''), null)
+  assert.equal(normalizarWhatsapp(null), null)
+  assert.equal(normalizarWhatsapp('1234567'), null)
+  assert.equal(normalizarWhatsapp('1234567890123456'), null)
+  assert.equal(normalizarWhatsapp('54 9 abc'), null)
+  assert.equal(CONFIG_DEFAULT.whatsapp_comprobantes, null)
+  assert.equal(configDesde({ whatsapp_comprobantes: '+54 9 2494 123456' }).whatsapp_comprobantes, '5492494123456')
+  assert.equal(configDesde({ whatsapp_comprobantes: 'nope' }).whatsapp_comprobantes, null)
+})
+
+caso('WhatsApp receipt message and wa.me link (no number = no link)', () => {
+  const msg = mensajeWhatsappComprobante({
+    nombre: 'Juan Pérez', cancha: '03', inicio: '2026-12-05T13:00:00.000Z', modalidad: 'singles', total: 32000,
+  })
+  assert.equal(msg, 'Hola, soy Juan Pérez. Reservé la cancha 03 el sábado 5/12 a las 10:00 (singles), total $32.000. Te mando el comprobante de la transferencia.')
+  assert.equal(
+    mensajeWhatsappComprobante({ nombre: '  ', cancha: null, inicio: null, modalidad: null, total: null }),
+    'Hola. Reservé una cancha de tenis. Te mando el comprobante de la transferencia.',
+  )
+  // 22:30 in Argentina is already the next day in UTC.
+  assert.equal(
+    mensajeWhatsappComprobante({ nombre: 'Ana', cancha: '08', inicio: '2026-11-28T01:30:00Z', modalidad: 'dobles', total: 0 }),
+    'Hola, soy Ana. Reservé la cancha 08 el viernes 27/11 a las 22:30 (dobles), total $0. Te mando el comprobante de la transferencia.',
+  )
+  assert.equal(linkWhatsapp('5492494123456', 'Hola, soy Juan & co?'),
+    'https://wa.me/5492494123456?text=Hola%2C%20soy%20Juan%20%26%20co%3F')
+  assert.equal(linkWhatsapp(null, 'x'), null)
+  assert.equal(linkWhatsapp('123', 'x'), null)
 })
 
 console.log(`\n${casos} casos ok`)
