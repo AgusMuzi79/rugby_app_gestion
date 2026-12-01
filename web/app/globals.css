@@ -38,3 +38,43 @@ body {
   outline: 2px solid var(--color-oro);
   outline-offset: 2px;
 }
+
+/* Grilla pública de tenis (web/app/tenis): alto de la media hora y texto de los bloques.
+   En columnas angostas (8 canchas en un teléfono) el texto va vertical para que entre. */
+.tenis-grilla {
+  --tenis-fila: 3.25rem;
+}
+@media (min-width: 640px) {
+  .tenis-grilla {
+    --tenis-fila: 3.5rem;
+  }
+}
+.tenis-fila {
+  height: var(--tenis-fila);
+}
+.tenis-columna {
+  container-type: inline-size;
+}
+.tenis-bloque {
+  display: flex;
+  align-items: flex-start;
+}
+.tenis-bloque-texto {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 3.75rem) {
+  .tenis-bloque {
+    align-items: center;
+    justify-content: center;
+  }
+  .tenis-bloque-texto {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    white-space: nowrap;
+    overflow-wrap: normal;
+  }
+}
