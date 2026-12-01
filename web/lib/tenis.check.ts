@@ -13,6 +13,12 @@ import {
   COMENTARIO_MAX, validarComentario, horarioDesde, textoHorario,
   type JugadorForm,
 } from './tenis'
+import {
+  CALOR_TENIS, COLOR_RESERVA, PALETA_BLOQUE, TIPOS_BLOQUE_DEFECTO, claveCelda, configDelDia, diasDeVista, diasVista,
+  esAccionDesconocida, esDiaReservable, estiloItem, fechaLarga, filasGrilla, iniciosPorCelda, itemsPorCancha, leyendaTenis,
+  lineaAhora, nivelCalor, paginar, parsearItems, parsearSemana, parsearTiposBloque, posicionItem, reservasPorCancha,
+  textoDisponibles, textoItem, vecinosDia,
+} from './tenis'
 
 let casos = 0
 function caso(nombre: string, fn: () => void) {
@@ -320,6 +326,146 @@ caso('AVISO_SANCIONES: warns about sanctions, suspension and that the holder pay
   assert.match(AVISO_SANCIONES.texto, /sanciones/)
   assert.match(AVISO_SANCIONES.texto, /suspendido/)
   assert.match(AVISO_SANCIONES.texto, /titular/)
+})
+
+// ---------- grid and week like the member view (P16) ----------
+
+caso('grid palette: same hex as the app (reservations, system and manager block colors, heat)', () => {
+  assert.deepEqual(COLOR_RESERVA, { fondo: '#10577D', texto: '#FFFFFF' })
+  assert.deepEqual(PALETA_BLOQUE.coral, { fondo: '#F06B3A', texto: '#15110A' })
+  assert.deepEqual(PALETA_BLOQUE.verde, { fondo: '#499A6B', texto: '#15110A' })
+  assert.deepEqual(PALETA_BLOQUE.arena, { fondo: '#F5D580', texto: '#15110A' })
+  assert.deepEqual(PALETA_BLOQUE.perla, { fondo: '#BABFC2', texto: '#15110A' })
+  assert.deepEqual(PALETA_BLOQUE.hielo, { fondo: '#ACD2E7', texto: '#15110A' })
+  assert.deepEqual(Object.keys(PALETA_BLOQUE).slice(5), [
+    'azul', 'violeta', 'rosa', 'naranja', 'celeste', 'verde_agua', 'marron', 'gris', 'lila', 'amarillo',
+  ])
+  assert.deepEqual(PALETA_BLOQUE.violeta, { fondo: '#7B4FB8', texto: '#FFFFFF' })
+  assert.deepEqual(CALOR_TENIS.alto, { fondo: '#1F7A3D', texto: '#FFFFFF' })
+  assert.deepEqual(CALOR_TENIS.completo, { fondo: '#7A1F1F', texto: '#FFFFFF' })
+})
+
+caso('grid items: only time, court, type and title; never names, DNI or ids', () => {
+  const items = parsearItems([
+    { cancha_id: 'c1', inicio: '2026-12-02T12:00:00Z', fin: '2026-12-02T13:00:00Z', tipo: 'reserva', titulo: 'Reservado',
+      jugadores: [{ nombre: 'PÉREZ, ANA', dni: '30123456' }], reserva_id: 'r1', recurrente: false },
+    { cancha_id: 'c2', inicio: '2026-12-02T12:00:00Z', fin: '2026-12-02T13:30:00Z', tipo: 'escuelita', titulo: null, recurrente: true },
+    { cancha_id: 'c2', inicio: 'x' },
+    null,
+  ])
+  assert.deepEqual(items, [
+    { cancha_id: 'c1', inicio: '2026-12-02T12:00:00Z', fin: '2026-12-02T13:00:00Z', tipo: 'reserva', titulo: 'Reservado', recurrente: false },
+    { cancha_id: 'c2', inicio: '2026-12-02T12:00:00Z', fin: '2026-12-02T13:30:00Z', tipo: 'escuelita', titulo: null, recurrente: true },
+  ])
+  assert.equal(JSON.stringify(items).includes('PÉREZ'), false)
+  // A reservation shows "Reservado" even if a title slipped through.
+  assert.equal(textoItem({ ...items[0], titulo: 'PÉREZ, ANA' }, TIPOS_BLOQUE_DEFECTO), 'Reservado')
+  // Older function: no `items`, only `ocupados` (no type).
+  assert.deepEqual(parsearItems(undefined, [{ cancha_id: 'c1', inicio: '2026-12-02T12:00:00Z', fin: '2026-12-02T13:00:00Z' }]), [
+    { cancha_id: 'c1', inicio: '2026-12-02T12:00:00Z', fin: '2026-12-02T13:00:00Z', tipo: 'ocupado', titulo: null, recurrente: false },
+  ])
+})
+
+caso('grid styles: block type color and name from config.tipos_bloque, title wins in the block', () => {
+  const tipos = parsearTiposBloque([
+    { clave: 'torneo', nombre: 'Torneo', color: 'coral', activo: true, orden: 1 },
+    { clave: 'escuelita', nombre: 'Escuelita', color: 'violeta', activo: true, orden: 6 },
+    { clave: 'viejo', nombre: 'Viejo', color: 'gris', activo: false, orden: 7 },
+  ])!
+  const bloque = { cancha_id: 'c2', inicio: 'a', fin: 'b', tipo: 'escuelita', titulo: null, recurrente: true }
+  assert.deepEqual(estiloItem(bloque, tipos), { fondo: '#7B4FB8', texto: '#FFFFFF', etiqueta: 'Escuelita' })
+  assert.equal(textoItem(bloque, tipos), 'Escuelita')
+  assert.equal(textoItem({ ...bloque, tipo: 'no_disponible', titulo: 'Lluvia' }, tipos), 'Lluvia')
+  // Unknown type (or older server): grey "No disponible".
+  assert.deepEqual(estiloItem({ ...bloque, tipo: 'raro' }, tipos), { ...PALETA_BLOQUE.perla, etiqueta: 'No disponible' })
+  assert.deepEqual(estiloItem({ ...bloque, tipo: 'reserva' }, tipos), { ...COLOR_RESERVA, etiqueta: 'Reservado' })
+  assert.deepEqual(estiloItem({ ...bloque, tipo: 'ocupado' }, tipos), { ...PALETA_BLOQUE.perla, etiqueta: 'Ocupado' })
+  // Legend: reservations then the active types in order.
+  assert.deepEqual(leyendaTenis(tipos).map(l => l.etiqueta), ['Reservado', 'Torneo', 'Escuelita'])
+  assert.deepEqual(leyendaTenis(TIPOS_BLOQUE_DEFECTO).map(l => l.etiqueta),
+    ['Reservado', 'Torneo', 'Clase / Escuelita', 'Entrenamiento', 'No disponible', 'En suspenso'])
+  assert.equal(parsearTiposBloque(undefined), null)
+})
+
+caso('grid layout: rows, item position clipped to the hours, per court, counts', () => {
+  const cfg = { hora_desde: '08:00', hora_hasta: '10:00', modulo_min: 30 }
+  assert.deepEqual(filasGrilla(cfg), ['08:00', '08:30', '09:00', '09:30'])
+  const r = { cancha_id: 'c1', inicio: '2026-12-02T11:30:00Z', fin: '2026-12-02T12:30:00Z', tipo: 'reserva', titulo: 'Reservado', recurrente: false }
+  assert.deepEqual(posicionItem(r, '2026-12-02', cfg), { fila: 1, filas: 2 })
+  // 07:00–08:30 is clipped to the opening; 10:00 onward is outside.
+  assert.deepEqual(posicionItem({ ...r, inicio: '2026-12-02T10:00:00Z', fin: '2026-12-02T11:30:00Z' }, '2026-12-02', cfg), { fila: 0, filas: 1 })
+  assert.equal(posicionItem({ ...r, inicio: '2026-12-02T13:00:00Z', fin: '2026-12-02T14:00:00Z' }, '2026-12-02', cfg), null)
+  const todas = { ...r, cancha_id: null, tipo: 'no_disponible', inicio: '2026-12-02T12:30:00Z', fin: '2026-12-02T13:00:00Z' }
+  const canchas = [{ id: 'c1', nombre: '1' }, { id: 'c2', nombre: '2' }]
+  const por = itemsPorCancha([todas, r], canchas, '2026-12-02', cfg)
+  assert.deepEqual(por.c1.map(i => [i.fila, i.filas, i.tipo]), [[1, 2, 'reserva'], [3, 1, 'no_disponible']])
+  assert.deepEqual(por.c2.map(i => [i.fila, i.filas]), [[3, 1]])
+  assert.deepEqual(reservasPorCancha([todas, r], canchas), { porCancha: { c1: 1, c2: 0 }, total: 1 })
+  assert.deepEqual(configDelDia({ ...CONFIG_DEFAULT }, { desde: '10:00', hasta: '17:00' }).hora_desde, '10:00')
+  assert.equal(configDelDia({ ...CONFIG_DEFAULT }, null).hora_desde, '08:00')
+})
+
+caso('grid now-line: rows from the top, only today and within the hours', () => {
+  const cfg = { hora_desde: '08:00', hora_hasta: '22:00', modulo_min: 30 }
+  assert.equal(lineaAhora('2026-12-02', Date.parse('2026-12-02T09:15:00-03:00'), cfg), 2.5)
+  assert.equal(lineaAhora('2026-12-03', Date.parse('2026-12-02T09:15:00-03:00'), cfg), null)
+  assert.equal(lineaAhora('2026-12-02', Date.parse('2026-12-02T07:00:00-03:00'), cfg), null)
+  assert.equal(lineaAhora('2026-12-02', Date.parse('2026-12-02T23:00:00-03:00'), cfg), null)
+})
+
+caso('days: today .. today + dias_vista − 1, bookable up to anticipation, neighbours, long date', () => {
+  assert.deepEqual(diasVista('2026-12-30', 3), ['2026-12-30', '2026-12-31', '2027-01-01'])
+  assert.deepEqual(diasVista('2026-12-30', 0), ['2026-12-30'])
+  // dias_vista from the function; an older one does not send it: anticipation + 1.
+  assert.equal(diasDeVista(configDesde({ dias_vista: 7, anticipacion_dias: 2 })), 7)
+  assert.equal(diasDeVista(configDesde({ anticipacion_dias: 2 })), 3)
+  assert.equal(diasDeVista(configDesde({ dias_vista: 2, anticipacion_dias: 4 })), 5)
+  assert.equal(esDiaReservable('2026-12-03', '2026-12-01', 2), true)
+  assert.equal(esDiaReservable('2026-12-04', '2026-12-01', 2), false)
+  assert.equal(esDiaReservable('2026-11-30', '2026-12-01', 2), false)
+  const dias = ['2026-12-01', '2026-12-02', '2026-12-03']
+  assert.deepEqual(vecinosDia('2026-12-01', dias), { anterior: null, siguiente: '2026-12-02' })
+  assert.deepEqual(vecinosDia('2026-12-03', dias), { anterior: '2026-12-02', siguiente: null })
+  assert.equal(fechaLarga('2026-12-01'), 'martes 1 de diciembre')
+  assert.equal(fechaLarga('2027-01-03'), 'domingo 3 de enero')
+  assert.equal(mensajeTenis('fuera_de_vista'), 'Ese día todavía no se puede ver. Elegí otro.')
+})
+
+caso('free cells: a tap maps to the function start of that court and time', () => {
+  const libres = { singles: [
+    { cancha_id: 'c1', inicio: '2026-12-02T11:00:00.000Z', hora: '08:00', hora_real: '08:05' },
+    { cancha_id: 'c2', inicio: '2026-12-02T11:30:00.000Z', hora: '08:30', hora_real: '08:35' },
+  ], dobles: [] }
+  const celdas = iniciosPorCelda(libres, 'singles')
+  assert.equal(celdas.get(claveCelda('c1', '2026-12-02', '08:00')), '2026-12-02T11:00:00.000Z')
+  assert.equal(celdas.get(claveCelda('c2', '2026-12-02', '08:30')), '2026-12-02T11:30:00.000Z')
+  assert.equal(celdas.get(claveCelda('c1', '2026-12-02', '08:30')), undefined)
+  assert.equal(iniciosPorCelda(libres, 'dobles').size, 0)
+  assert.equal(iniciosPorCelda(undefined, 'singles').size, 0)
+})
+
+caso('week: heat level, copy, parse and pages', () => {
+  assert.equal(nivelCalor(4, 8), 'alto')
+  assert.equal(nivelCalor(2, 8), 'medio')
+  assert.equal(nivelCalor(1, 8), 'bajo')
+  assert.equal(nivelCalor(0, 8), 'completo')
+  assert.equal(nivelCalor(0, 0), 'completo')
+  assert.equal(textoDisponibles(0), 'Completo')
+  assert.equal(textoDisponibles(1), '1 disponible')
+  assert.equal(textoDisponibles(5), '5 disponibles')
+  assert.deepEqual(parsearSemana([
+    { fecha: '2026-12-01', reservable: true, horario: { desde: '08:00', hasta: '22:00', abierto: true },
+      slots: [{ hora: '08:00:00', libres: '3', total: 8 }, { hora: 'x' }] },
+    { fecha: '2026-12-07', reservable: false, horario: { abierto: false }, slots: [] },
+    { fecha: 'mal' },
+  ]), [
+    { fecha: '2026-12-01', reservable: true, abierto: true, slots: [{ hora: '08:00', libres: 3, total: 8 }] },
+    { fecha: '2026-12-07', reservable: false, abierto: false, slots: [] },
+  ])
+  assert.deepEqual(parsearSemana(null), [])
+  assert.deepEqual(paginar([1, 2, 3, 4, 5, 6, 7], 3), [[1, 2, 3], [4, 5, 6], [7]])
+  assert.equal(esAccionDesconocida('Acción desconocida'), true)
+  assert.equal(esAccionDesconocida('No hay conexión.'), false)
 })
 
 console.log(`\n${casos} casos ok`)

@@ -2,23 +2,31 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  COMENTARIO_MAX, CONFIG_DEFAULT, configDesde, diaCorto, duracionTexto, etiquetaDia, faltaParaReservar, fechasReservables,
-  formatearFecha, formatearFechaHora, formatearPrecio, horarioDesde, horariosDisponibles, horariosPorFranja, hoyArgentina,
-  jugadoresPayload, jugadoresRequeridos, jugadorVacio, normalizarDni, resumenPrecios, textoHorario, validarComentario,
-  validarJugadores, validarTitular,
+  COMENTARIO_MAX, CONFIG_DEFAULT, TIPOS_BLOQUE_DEFECTO, configDesde, diaCorto, diasDeVista, diasVista, duracionTexto,
+  esDiaReservable, faltaParaReservar, fechaLarga, formatearFecha, formatearFechaHora, formatearPrecio, horarioDesde,
+  horariosDisponibles, hoyArgentina, iniciosPorCelda, jugadoresPayload, jugadoresRequeridos, jugadorVacio, normalizarDni,
+  parsearItems, parsearTiposBloque, reservasPorCancha, resumenPrecios, validarComentario, validarJugadores,
+  validarTitular,
   type Cancha, type JugadorForm, type Libre, type Modalidad, type PasoFaltante, type TenisConfig, type Titular,
 } from '@/lib/tenis'
 import { tenisInvitados, type Resultado } from './api'
 import AvisoSanciones from './AvisoSanciones'
+import { GrillaCanchas, NavegadorDia } from './Grilla'
+import Semana from './Semana'
 import { Campo, CampoTexto, ETIQUETA_GRUPO, Opcion, Paso, Seccion } from './ui'
 
-// tenis-invitados `disponibilidad`: free starts per match type come computed
-// by the function (`libres`, already within that weekday's opening hours);
-// `horario` = the day's hours (null = closed); `ocupados` is not needed here.
+// tenis-invitados `disponibilidad`: the day's grid without people (`items`:
+// bookings as "Reservado", blocks with type and title; an older function only
+// sends `ocupados`), `reservable`, and the free starts per match type computed
+// by the function (`libres`, empty on a day that can only be seen).
+// `horario` = the day's hours (null = closed).
 type Disponibilidad = {
-  config?: Partial<TenisConfig>
+  config?: Partial<TenisConfig> & { tipos_bloque?: unknown }
   horario?: unknown
+  reservable?: boolean
   canchas?: Cancha[]
+  items?: unknown
+  ocupados?: unknown
   libres?: { singles?: Libre[]; dobles?: Libre[] }
 }
 type RespuestaReservar = {
@@ -30,6 +38,7 @@ type RespuestaReservar = {
 }
 // What was booked, kept for the "pending" screen (the grid may reload after).
 type Reservado = { fecha: string; cancha: Cancha; empieza: string; modalidad: Modalidad }
+type Vista = 'dia' | 'semana'
 
 const TITULAR_VACIO: Titular = { dni: '', nombre: '', apellido: '', email: '' }
 const NOMBRE_MODALIDAD: Record<Modalidad, string> = { singles: 'Singles', dobles: 'Dobles' }
@@ -40,20 +49,29 @@ function capitalizar(t: string) {
   return t.charAt(0).toUpperCase() + t.slice(1)
 }
 
+function irAElemento(id: string) {
+  const el = document.getElementById(id)
+  if (!el) return
+  const reducir = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  el.scrollIntoView({ block: 'start', behavior: reducir ? 'auto' : 'smooth' })
+  el.focus({ preventScroll: true })
+}
+
 export default function ReservarForm() {
-  // Bookable days come from the clock and the server `anticipacion_dias`
-  // (default until the first `disponibilidad` answers). `hoy` is refreshed on
-  // focus and every minute so a page left open past midnight rolls over.
+  // Days come from the clock and the server `dias_vista` (seen) and
+  // `anticipacion_dias` (bookable); defaults until the first `disponibilidad`
+  // answers. `hoy`/`ahoraMs` refresh on focus and every minute so a page left
+  // open past midnight rolls over and past cells stop being offered.
   const [hoy, setHoy] = useState(() => hoyArgentina())
+  const [ahoraMs, setAhoraMs] = useState(() => Date.now())
   const [anticipacion, setAnticipacion] = useState(CONFIG_DEFAULT.anticipacion_dias)
-  const fechas = useMemo(
-    () => fechasReservables(new Date(hoy + 'T12:00:00-03:00'), anticipacion),
-    [hoy, anticipacion],
-  )
-  const [fecha, setFecha] = useState(fechas[0])
+  const [vistaDias, setVistaDias] = useState(() => diasDeVista(CONFIG_DEFAULT))
+  const dias = useMemo(() => diasVista(hoy, vistaDias), [hoy, vistaDias])
+  const [fecha, setFecha] = useState(hoy)
+  const [vista, setVista] = useState<Vista>('dia')
   const [modalidad, setModalidad] = useState<Modalidad>('singles')
   const [disp, setDisp] = useState<{ estado: 'cargando' | 'ok' | 'error'; data?: Disponibilidad; error?: string }>({ estado: 'cargando' })
-  // Time first (`inicio` of the start), then one of the courts free at it.
+  // The start (`inicio` from the function) and court picked in the grid.
   const [horaSel, setHoraSel] = useState<string | null>(null)
   const [canchaSel, setCanchaSel] = useState<string | null>(null)
   const [titular, setTitular] = useState<Titular>(TITULAR_VACIO)
@@ -68,6 +86,8 @@ export default function ReservarForm() {
   const [reservado, setReservado] = useState<Reservado | null>(null)
   // Sanctions notice open: the booking is sent only after "ENTENDIDO, RESERVAR".
   const [avisando, setAvisando] = useState(false)
+  // A cell was just picked: move to the "Tu turno" step once it renders.
+  const [irATurno, setIrATurno] = useState(false)
   const pedido = useRef(0)
   // Synchronous in-flight guard: a second submit before React re-renders
   // (double click, Enter + click) must not create a second hold and email.
@@ -85,7 +105,7 @@ export default function ReservarForm() {
   useEffect(() => { void cargar(fecha) }, [fecha, cargar])
 
   useEffect(() => {
-    const actualizar = () => setHoy(hoyArgentina())
+    const actualizar = () => { setHoy(hoyArgentina()); setAhoraMs(Date.now()) }
     const alVolver = () => { if (document.visibilityState === 'visible') actualizar() }
     window.addEventListener('focus', actualizar)
     document.addEventListener('visibilitychange', alVolver)
@@ -97,29 +117,40 @@ export default function ReservarForm() {
     }
   }, [])
 
-  // Server config: its `anticipacion_dias` decides the days offered.
+  // Server config: `dias_vista` decides the days shown, `anticipacion_dias` the bookable ones.
   useEffect(() => {
-    if (disp.estado === 'ok') setAnticipacion(configDesde(disp.data?.config).anticipacion_dias)
+    if (disp.estado !== 'ok') return
+    const c = configDesde(disp.data?.config)
+    setAnticipacion(c.anticipacion_dias)
+    setVistaDias(diasDeVista(c))
   }, [disp])
 
-  // The selected day is no longer bookable (midnight passed or the server
-  // allows fewer days): move to the first bookable one.
+  // The selected day is no longer shown (midnight passed or the server shows
+  // fewer days): move to the first one.
   useEffect(() => {
-    if (!fechas.includes(fecha)) setFecha(fechas[0])
-  }, [fechas, fecha])
+    if (!dias.includes(fecha)) setFecha(dias[0])
+  }, [dias, fecha])
   useEffect(() => { if (listo) listoRef.current?.focus() }, [listo])
 
   const config = configDesde(disp.data?.config)
   // Opening hours of the chosen day (undefined while loading or from an older function).
   const horarioDia = disp.estado === 'ok' ? horarioDesde(disp.data?.horario) : undefined
+  const canchas = useMemo(() => disp.data?.canchas ?? [], [disp])
+  const items = useMemo(() => parsearItems(disp.data?.items, disp.data?.ocupados), [disp])
+  const tipos = useMemo(() => parsearTiposBloque(disp.data?.config?.tipos_bloque) ?? TIPOS_BLOQUE_DEFECTO, [disp])
+  const reservable = disp.estado === 'ok' && disp.data?.reservable !== false && esDiaReservable(fecha, hoy, anticipacion)
+  const celdas = useMemo(
+    () => (disp.estado === 'ok' ? iniciosPorCelda(disp.data?.libres, modalidad) : new Map<string, string>()),
+    [disp, modalidad],
+  )
   // One deduplicated list of start times free in at least one court.
   const horarios = useMemo(() => disp.estado === 'ok'
-    ? horariosDisponibles(disp.data?.canchas ?? [], disp.data?.libres, modalidad)
+    ? horariosDisponibles(canchas, disp.data?.libres, modalidad)
     : [],
-  [disp, modalidad])
-  const franjas = useMemo(() => horariosPorFranja(horarios), [horarios])
+  [disp, canchas, modalidad])
   const horario = horarios.find(h => h.inicio === horaSel) ?? null
   const cancha = horario?.canchas.find(c => c.id === canchaSel) ?? null
+  const duracion = modalidad === 'singles' ? config.singles_min : config.dobles_min
 
   // Another day, match type or a reloaded grid: drop a time that is no longer
   // free, and move the court to the first free one at the chosen time.
@@ -130,10 +161,22 @@ export default function ReservarForm() {
     if (!canchaSel || !h.canchas.some(c => c.id === canchaSel)) setCanchaSel(h.canchas[0]?.id ?? null)
   }, [horarios, horaSel, canchaSel])
 
-  function elegirHorario(inicio: string) {
+  useEffect(() => {
+    if (!irATurno || !horario) return
+    setIrATurno(false)
+    irAElemento('paso-cancha-titulo')
+  }, [irATurno, horario])
+
+  function elegirCelda(canchaId: string, inicio: string) {
     setHoraSel(inicio)
-    setCanchaSel(horarios.find(h => h.inicio === inicio)?.canchas[0]?.id ?? null)
+    setCanchaSel(canchaId)
     setErrorEnvio(null)
+    setIrATurno(true)
+  }
+
+  function elegirDiaSemana(f: string) {
+    setFecha(f)
+    setVista('dia')
   }
 
   function cambiarModalidad(m: Modalidad) {
@@ -160,7 +203,7 @@ export default function ReservarForm() {
   })
 
   // Takes the visitor to the first missing step: the first invalid field, or
-  // the step heading for the time and court pickers.
+  // the step heading for the grid and the court picker.
   function irA(paso: PasoFaltante) {
     let id = `paso-${paso}-titulo`
     if (paso === 'titular') {
@@ -223,7 +266,9 @@ export default function ReservarForm() {
     }
     setErrorEnvio(r.error)
     // The grid changed since it was loaded: reload the free starts.
-    if (r.codigo === 'turno_ocupado' || r.codigo === 'bloqueado' || r.codigo === 'hueco_invalido') void cargar(fecha)
+    if (r.codigo === 'turno_ocupado' || r.codigo === 'bloqueado' || r.codigo === 'hueco_invalido' || r.codigo === 'plazo_invitado') {
+      void cargar(fecha)
+    }
     // A DNI that is not a member: switch that player to "No socio" so the name fields show up.
     if (r.codigo === 'jugador_sin_nombre' && typeof r.data?.dni === 'string') {
       const dni = r.data.dni
@@ -233,46 +278,48 @@ export default function ReservarForm() {
 
   if (listo) {
     return (
-      <Seccion titulo="Reserva pendiente">
-        <h2 ref={listoRef} tabIndex={-1} className="font-playfair italic text-2xl text-oro mb-3 outline-none">
-          {listo.email_enviado === false
-            ? 'No pudimos mandarte el mail de confirmación'
-            : `Revisá tu mail: tenés ${config.hold_min} minutos para confirmar la reserva`}
-        </h2>
-        <div className="font-lora text-sm text-tinta/85 leading-relaxed flex flex-col gap-3">
-          {listo.email_enviado === false ? (
-            <p role="alert" className="text-rojo-texto">
-              No pudimos mandar el mail a <strong>{titular.email.trim()}</strong>. Sin el enlace no se puede
-              confirmar: el turno queda guardado sin confirmar y se libera solo en {config.hold_min} minutos.
-              Después revisá el email y volvé a reservar.
-            </p>
-          ) : (
-            <p>
-              Te mandamos un enlace a <strong className="text-tinta">{titular.email.trim()}</strong>. Si no lo
-              abrís a tiempo, el turno se libera. Revisá también la carpeta de spam.
-            </p>
-          )}
-          {reservado && (
-            <p>
-              Cancha {reservado.cancha.nombre} · {formatearFecha(reservado.fecha)} · empieza{' '}
-              <span className="tabular-nums">{reservado.empieza}</span> · {NOMBRE_MODALIDAD[reservado.modalidad]}
-            </p>
-          )}
-          {listo.hold_vence_at && <p>Confirmá antes de: {formatearFechaHora(listo.hold_vence_at)}.</p>}
-          {listo.jugadores && listo.jugadores.length > 0 && (
-            <ul className="flex flex-col gap-1">
-              {listo.jugadores.map((j, i) => (
-                <li key={i} className="flex justify-between gap-4">
-                  <span>{j.nombre}</span><span className="tabular-nums">{formatearPrecio(j.cargo)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {typeof listo.total === 'number' && (
-            <p className="text-tinta font-semibold tabular-nums">Total a transferir: {formatearPrecio(listo.total)}</p>
-          )}
-        </div>
-      </Seccion>
+      <div className="max-w-xl">
+        <Seccion titulo="Reserva pendiente">
+          <h2 ref={listoRef} tabIndex={-1} className="font-playfair italic text-2xl text-oro mb-3 outline-none">
+            {listo.email_enviado === false
+              ? 'No pudimos mandarte el mail de confirmación'
+              : `Revisá tu mail: tenés ${config.hold_min} minutos para confirmar la reserva`}
+          </h2>
+          <div className="font-lora text-sm text-tinta/85 leading-relaxed flex flex-col gap-3">
+            {listo.email_enviado === false ? (
+              <p role="alert" className="text-rojo-texto">
+                No pudimos mandar el mail a <strong>{titular.email.trim()}</strong>. Sin el enlace no se puede
+                confirmar: el turno queda guardado sin confirmar y se libera solo en {config.hold_min} minutos.
+                Después revisá el email y volvé a reservar.
+              </p>
+            ) : (
+              <p>
+                Te mandamos un enlace a <strong className="text-tinta">{titular.email.trim()}</strong>. Si no lo
+                abrís a tiempo, el turno se libera. Revisá también la carpeta de spam.
+              </p>
+            )}
+            {reservado && (
+              <p>
+                Cancha {reservado.cancha.nombre} · {formatearFecha(reservado.fecha)} · empieza{' '}
+                <span className="tabular-nums">{reservado.empieza}</span> · {NOMBRE_MODALIDAD[reservado.modalidad]}
+              </p>
+            )}
+            {listo.hold_vence_at && <p>Confirmá antes de: {formatearFechaHora(listo.hold_vence_at)}.</p>}
+            {listo.jugadores && listo.jugadores.length > 0 && (
+              <ul className="flex flex-col gap-1">
+                {listo.jugadores.map((j, i) => (
+                  <li key={i} className="flex justify-between gap-4">
+                    <span>{j.nombre}</span><span className="tabular-nums">{formatearPrecio(j.cargo)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {typeof listo.total === 'number' && (
+              <p className="text-tinta font-semibold tabular-nums">Total a transferir: {formatearPrecio(listo.total)}</p>
+            )}
+          </div>
+        </Seccion>
+      </div>
     )
   }
 
@@ -282,206 +329,232 @@ export default function ReservarForm() {
     cancha ? `Cancha ${cancha.nombre}` : null,
     NOMBRE_MODALIDAD[modalidad],
   ].filter(Boolean).join(' · ')
-  const siguienteDia = fechas[fechas.indexOf(fecha) + 1]
   const listoParaReservar = !falta
+  const sinTurnos = disp.estado === 'ok' && reservable && horarioDia !== null && horarios.length === 0
 
   return (
     <form onSubmit={enviar} noValidate aria-busy={enviando}>
       {/* Every control is disabled while the booking is being sent. */}
       <fieldset disabled={enviando} className="min-w-0 border-0 p-0 m-0">
-        <Paso id="paso-dia" titulo="Día y partido">
-          <fieldset className="mb-5">
-            <legend className={ETIQUETA_GRUPO}>Día</legend>
-            <div className="flex flex-wrap gap-2">
-              {fechas.map(f => (
-                <Opcion key={f} activo={f === fecha} onClick={() => setFecha(f)} label={formatearFecha(f)}>
-                  <span className="tabular-nums">{etiquetaDia(f, hoy)}</span>
-                </Opcion>
-              ))}
-            </div>
-          </fieldset>
-          <fieldset>
-            <legend className={ETIQUETA_GRUPO}>Partido</legend>
-            <div className="flex flex-wrap gap-2">
-              <Opcion activo={modalidad === 'singles'} onClick={() => cambiarModalidad('singles')}>
-                Singles · {duracionTexto(config.singles_min)}
-              </Opcion>
-              <Opcion activo={modalidad === 'dobles'} onClick={() => cambiarModalidad('dobles')}>
-                Dobles · {duracionTexto(config.dobles_min)}
-              </Opcion>
-            </div>
-          </fieldset>
-        </Paso>
-
-        <Paso id="paso-horario" titulo="Horario">
-          <p className="font-lora text-sm text-texto-2 mb-4">
-            {horarioDia && <>Este día las canchas abren {textoHorario(horarioDia)}. </>}
-            Ves la hora real de inicio: el turno arranca {config.margen_inicio_min} minutos después del horario
-            reservado (barrido de cancha).
-          </p>
-          {disp.estado === 'cargando' && (
-            <div role="status">
-              <span className="sr-only">Cargando horarios…</span>
-              <div aria-hidden className="grid grid-cols-3 min-[360px]:grid-cols-4 sm:grid-cols-5 gap-2">
-                {Array.from({ length: 10 }, (_, i) => (
-                  <div key={i} className="h-16 bg-card border border-gris-claro motion-safe:animate-pulse" />
-                ))}
-              </div>
-            </div>
-          )}
-          {disp.estado === 'error' && (
-            <div role="alert" className="font-lora text-sm flex flex-col gap-3 items-start">
-              <p className="text-rojo-texto">No pudimos cargar los horarios. {disp.error}</p>
-              <button type="button" onClick={() => void cargar(fecha)} className={BOTON_SECUNDARIO}>Reintentar</button>
-            </div>
-          )}
-          {disp.estado === 'ok' && horarios.length === 0 && (
-            <div className="font-lora text-sm flex flex-col gap-3 items-start">
-              <p className="text-tinta/85">
-                {horarioDia === null
-                  ? 'Las canchas están cerradas este día. Probá con otro día.'
-                  : 'No quedan turnos libres para este día. Probá con otro día.'}
-              </p>
-              {siguienteDia && (
-                <button type="button" onClick={() => setFecha(siguienteDia)} className={BOTON_SECUNDARIO}>
-                  Ver {etiquetaDia(siguienteDia, hoy)}
-                </button>
-              )}
-            </div>
-          )}
-          {disp.estado === 'ok' && franjas.map(f => (
-            <fieldset key={f.franja} className="mb-5 last:mb-0">
-              <legend className={ETIQUETA_GRUPO}>{f.titulo}</legend>
-              <div className="grid grid-cols-3 min-[360px]:grid-cols-4 sm:grid-cols-5 gap-2">
-                {f.horarios.map(h => {
-                  const activo = h.inicio === horaSel
-                  const n = h.canchas.length
-                  return (
-                    <Opcion
-                      key={h.inicio}
-                      activo={activo}
-                      onClick={() => elegirHorario(h.inicio)}
-                      label={`Empieza ${h.horaReal}, ${n} ${n === 1 ? 'cancha libre' : 'canchas libres'}`}
-                      className="flex flex-col items-center justify-center gap-1 min-h-16"
-                    >
-                      <span className="text-lg leading-none tabular-nums">{h.horaReal}</span>
-                      <span className={`text-xs font-normal ${activo ? 'text-papel' : 'text-texto-2'}`}>
-                        {n} {n === 1 ? 'cancha' : 'canchas'}
-                      </span>
-                    </Opcion>
-                  )
-                })}
-              </div>
-            </fieldset>
-          ))}
-        </Paso>
-
-        {horario && (
-          <Paso id="paso-cancha" titulo="Cancha">
+        <Paso id="paso-horario" titulo="Elegí día y horario">
+          <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 mb-5">
             <fieldset>
-              <legend className={ETIQUETA_GRUPO}>
-                Libres a las <span className="tabular-nums">{horario.horaReal}</span>
-              </legend>
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                {horario.canchas.map(c => (
-                  <Opcion key={c.id} activo={c.id === canchaSel} onClick={() => setCanchaSel(c.id)}>
-                    <span className="tabular-nums">Cancha {c.nombre}</span>
-                  </Opcion>
+              <legend className={ETIQUETA_GRUPO}>Partido</legend>
+              <div className="flex flex-wrap gap-2">
+                <Opcion activo={modalidad === 'singles'} onClick={() => cambiarModalidad('singles')}>
+                  Singles · {duracionTexto(config.singles_min)}
+                </Opcion>
+                <Opcion activo={modalidad === 'dobles'} onClick={() => cambiarModalidad('dobles')}>
+                  Dobles · {duracionTexto(config.dobles_min)}
+                </Opcion>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend className="sr-only">Vista</legend>
+              <div className="inline-flex rounded-full border border-borde-control overflow-hidden">
+                {([['dia', 'Día'], ['semana', 'Semana']] as const).map(([v, texto]) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => setVista(v)}
+                    aria-pressed={vista === v}
+                    className={`font-lora text-sm tracking-wide min-h-10 min-w-24 px-4 transition-colors ${
+                      vista === v ? 'bg-oro text-papel font-semibold' : 'bg-card text-tinta hover:text-oro'
+                    }`}
+                  >
+                    {texto}
+                  </button>
                 ))}
               </div>
             </fieldset>
-          </Paso>
-        )}
-
-        <Paso id="paso-titular" titulo="Tus datos">
-          <div className="flex flex-col gap-4">
-            <Campo id="titular-dni" label="DNI" inputMode="numeric" autoComplete="off" ayuda="7 u 8 números."
-              value={titular.dni} onChange={v => setTitular({ ...titular, dni: v })}
-              onBlur={() => tocar('titular-dni')} error={ver('titular-dni', erroresTitular.dni)} />
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Campo id="titular-nombre" label="Nombre" autoComplete="given-name" value={titular.nombre}
-                onChange={v => setTitular({ ...titular, nombre: v })}
-                onBlur={() => tocar('titular-nombre')} error={ver('titular-nombre', erroresTitular.nombre)} />
-              <Campo id="titular-apellido" label="Apellido" autoComplete="family-name" value={titular.apellido}
-                onChange={v => setTitular({ ...titular, apellido: v })}
-                onBlur={() => tocar('titular-apellido')} error={ver('titular-apellido', erroresTitular.apellido)} />
-            </div>
-            <Campo id="titular-email" label="Email" type="email" inputMode="email" autoComplete="email"
-              ayuda="Te mandamos el enlace para confirmar la reserva." value={titular.email}
-              onChange={v => setTitular({ ...titular, email: v })}
-              onBlur={() => tocar('titular-email')} error={ver('titular-email', erroresTitular.email)} />
-            <p className="font-lora text-sm text-tinta/85">
-              Sos responsable de la reserva: si nadie se presenta, se te cobra el turno completo.
-            </p>
           </div>
-        </Paso>
 
-        <Paso id="paso-jugadores" titulo={jugadores.length === 1 ? 'Tu rival' : 'Los otros jugadores'}>
-          <div className="flex flex-col gap-6">
-            {jugadores.map((j, i) => {
-              const err = erroresJugadores[i] ?? {}
-              const base = `jugador-${i}`
-              return (
-                <fieldset key={i} className="flex flex-col gap-4 border-t border-gris-claro pt-5 first:border-t-0 first:pt-0">
-                  <legend className={ETIQUETA_GRUPO}>Jugador {i + 2}</legend>
-                  <div className="flex flex-wrap gap-2">
-                    <Opcion activo={j.tipo === 'socio'} onClick={() => editarJugador(i, { tipo: 'socio' })}>Socio del club</Opcion>
-                    <Opcion activo={j.tipo === 'invitado'} onClick={() => editarJugador(i, { tipo: 'invitado' })}>No socio</Opcion>
+          {vista === 'semana' ? (
+            <>
+              <p className="font-lora text-sm text-texto-2 mb-4 max-w-[65ch]">
+                Cuántas canchas quedan libres para {modalidad === 'singles' ? 'un singles' : 'un dobles'} en cada horario.
+                Tocá uno para ver el día.
+              </p>
+              <Semana dias={dias} modalidad={modalidad} ahoraMs={ahoraMs} onElegirDia={elegirDiaSemana} />
+            </>
+          ) : (
+            <>
+              <NavegadorDia
+                dias={dias}
+                fecha={fecha}
+                hoy={hoy}
+                reservas={disp.estado === 'ok' ? reservasPorCancha(items, canchas).total : null}
+                canchas={canchas.length}
+                horario={horarioDia}
+                tipos={tipos}
+                onCambiar={setFecha}
+              />
+              {disp.estado === 'cargando' && (
+                <div role="status">
+                  <span className="sr-only">Cargando la grilla…</span>
+                  <div aria-hidden className="grid grid-cols-[2.75rem_repeat(8,minmax(0,1fr))] gap-px">
+                    {Array.from({ length: 9 * 8 }, (_, i) => (
+                      <div key={i} className={`h-12 ${i % 9 === 0 ? '' : 'bg-card motion-safe:animate-pulse'}`} />
+                    ))}
                   </div>
-                  <Campo id={`${base}-dni`} label="DNI" inputMode="numeric" autoComplete="off"
-                    ayuda={j.tipo === 'socio' ? 'Con el DNI alcanza.' : undefined} value={j.dni}
-                    onChange={v => editarJugador(i, { dni: v })}
-                    onBlur={() => tocar(`${base}-dni`)} error={ver(`${base}-dni`, err.dni)} />
-                  {j.tipo === 'invitado' && (
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <Campo id={`${base}-nombre`} label="Nombre" autoComplete="off" value={j.nombre}
-                        onChange={v => editarJugador(i, { nombre: v })}
-                        onBlur={() => tocar(`${base}-nombre`)} error={ver(`${base}-nombre`, err.nombre)} />
-                      <Campo id={`${base}-apellido`} label="Apellido" autoComplete="off" value={j.apellido}
-                        onChange={v => editarJugador(i, { apellido: v })}
-                        onBlur={() => tocar(`${base}-apellido`)} error={ver(`${base}-apellido`, err.apellido)} />
+                </div>
+              )}
+              {disp.estado === 'error' && (
+                <div role="alert" className="font-lora text-sm flex flex-col gap-3 items-start">
+                  <p className="text-rojo-texto">No pudimos cargar los horarios. {disp.error}</p>
+                  <button type="button" onClick={() => void cargar(fecha)} className={BOTON_SECUNDARIO}>Reintentar</button>
+                </div>
+              )}
+              {disp.estado === 'ok' && (
+                <>
+                  <p className="font-lora text-sm text-texto-2 mb-3 max-w-[65ch]" aria-live="polite">
+                    {horarioDia === null
+                      ? 'Probá con otro día.'
+                      : !reservable
+                        ? `Este día se puede mirar pero todavía no reservar. Se puede reservar hasta ${anticipacion} ${anticipacion === 1 ? 'día' : 'días'} antes.`
+                        : sinTurnos
+                          ? `No quedan turnos de ${NOMBRE_MODALIDAD[modalidad].toLowerCase()} para reservar este día. Probá con otro día o con ${modalidad === 'singles' ? 'dobles' : 'singles'}.`
+                          : `Tocá un horario libre para reservar. Ves la hora reservada: el turno arranca ${config.margen_inicio_min} minutos después (barrido de cancha).`}
+                  </p>
+                  <GrillaCanchas
+                    fecha={fecha}
+                    config={config}
+                    horario={horarioDia}
+                    canchas={canchas}
+                    items={items}
+                    tipos={tipos}
+                    ahoraMs={ahoraMs}
+                    reservable={reservable}
+                    celdas={celdas}
+                    seleccion={horario && cancha ? { canchaId: cancha.id, inicio: horario.inicio } : null}
+                    duracionMin={duracion}
+                    onElegir={elegirCelda}
+                  />
+                </>
+              )}
+            </>
+          )}
+        </Paso>
+
+        <div className="max-w-xl border-t border-gris-claro pt-6 mt-8">
+          {horario && (
+            <Paso id="paso-cancha" titulo="Tu turno">
+              <p className="font-lora text-base text-tinta mb-4">
+                <span className="first-letter:uppercase inline-block">{fechaLarga(fecha)}</span> · empieza{' '}
+                <span className="tabular-nums">{horario.horaReal}</span> · {NOMBRE_MODALIDAD[modalidad]} ({duracionTexto(duracion)})
+              </p>
+              <fieldset>
+                <legend className={ETIQUETA_GRUPO}>
+                  Canchas libres a las <span className="tabular-nums">{horario.horaReal}</span>
+                </legend>
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                  {horario.canchas.map(c => (
+                    <Opcion key={c.id} activo={c.id === canchaSel} onClick={() => setCanchaSel(c.id)}>
+                      <span className="tabular-nums">Cancha {c.nombre}</span>
+                    </Opcion>
+                  ))}
+                </div>
+              </fieldset>
+              <button
+                type="button"
+                onClick={() => { setVista('dia'); irAElemento('paso-horario-titulo') }}
+                className="mt-4 font-lora text-sm text-oro underline underline-offset-4 decoration-oro/50 hover:decoration-oro min-h-11"
+              >
+                Elegir otro horario
+              </button>
+            </Paso>
+          )}
+
+          <Paso id="paso-titular" titulo="Tus datos">
+            <div className="flex flex-col gap-4">
+              <Campo id="titular-dni" label="DNI" inputMode="numeric" autoComplete="off" ayuda="7 u 8 números."
+                value={titular.dni} onChange={v => setTitular({ ...titular, dni: v })}
+                onBlur={() => tocar('titular-dni')} error={ver('titular-dni', erroresTitular.dni)} />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Campo id="titular-nombre" label="Nombre" autoComplete="given-name" value={titular.nombre}
+                  onChange={v => setTitular({ ...titular, nombre: v })}
+                  onBlur={() => tocar('titular-nombre')} error={ver('titular-nombre', erroresTitular.nombre)} />
+                <Campo id="titular-apellido" label="Apellido" autoComplete="family-name" value={titular.apellido}
+                  onChange={v => setTitular({ ...titular, apellido: v })}
+                  onBlur={() => tocar('titular-apellido')} error={ver('titular-apellido', erroresTitular.apellido)} />
+              </div>
+              <Campo id="titular-email" label="Email" type="email" inputMode="email" autoComplete="email"
+                ayuda="Te mandamos el enlace para confirmar la reserva." value={titular.email}
+                onChange={v => setTitular({ ...titular, email: v })}
+                onBlur={() => tocar('titular-email')} error={ver('titular-email', erroresTitular.email)} />
+              <p className="font-lora text-sm text-tinta/85">
+                Sos responsable de la reserva: si nadie se presenta, se te cobra el turno completo.
+              </p>
+            </div>
+          </Paso>
+
+          <Paso id="paso-jugadores" titulo={jugadores.length === 1 ? 'Tu rival' : 'Los otros jugadores'}>
+            <div className="flex flex-col gap-6">
+              {jugadores.map((j, i) => {
+                const err = erroresJugadores[i] ?? {}
+                const base = `jugador-${i}`
+                return (
+                  <fieldset key={i} className="flex flex-col gap-4 border-t border-gris-claro pt-5 first:border-t-0 first:pt-0">
+                    <legend className={ETIQUETA_GRUPO}>Jugador {i + 2}</legend>
+                    <div className="flex flex-wrap gap-2">
+                      <Opcion activo={j.tipo === 'socio'} onClick={() => editarJugador(i, { tipo: 'socio' })}>Socio del club</Opcion>
+                      <Opcion activo={j.tipo === 'invitado'} onClick={() => editarJugador(i, { tipo: 'invitado' })}>No socio</Opcion>
                     </div>
-                  )}
-                </fieldset>
-              )
-            })}
-          </div>
-        </Paso>
+                    <Campo id={`${base}-dni`} label="DNI" inputMode="numeric" autoComplete="off"
+                      ayuda={j.tipo === 'socio' ? 'Con el DNI alcanza.' : undefined} value={j.dni}
+                      onChange={v => editarJugador(i, { dni: v })}
+                      onBlur={() => tocar(`${base}-dni`)} error={ver(`${base}-dni`, err.dni)} />
+                    {j.tipo === 'invitado' && (
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <Campo id={`${base}-nombre`} label="Nombre" autoComplete="off" value={j.nombre}
+                          onChange={v => editarJugador(i, { nombre: v })}
+                          onBlur={() => tocar(`${base}-nombre`)} error={ver(`${base}-nombre`, err.nombre)} />
+                        <Campo id={`${base}-apellido`} label="Apellido" autoComplete="off" value={j.apellido}
+                          onChange={v => editarJugador(i, { apellido: v })}
+                          onBlur={() => tocar(`${base}-apellido`)} error={ver(`${base}-apellido`, err.apellido)} />
+                      </div>
+                    )}
+                  </fieldset>
+                )
+              })}
+            </div>
+          </Paso>
 
-        <Paso id="paso-comentario" titulo="Comentario">
-          <CampoTexto id="comentario" label="Comentario (opcional)" max={COMENTARIO_MAX} value={comentario}
-            onChange={setComentario} error={errorComentario}
-            ayuda="Lo ve el club. Por ejemplo, si alguien llega más tarde." />
-        </Paso>
+          <Paso id="paso-comentario" titulo="Comentario">
+            <CampoTexto id="comentario" label="Comentario (opcional)" max={COMENTARIO_MAX} value={comentario}
+              onChange={setComentario} error={errorComentario}
+              ayuda="Lo ve el club. Por ejemplo, si alguien llega más tarde." />
+          </Paso>
 
-        <Paso id="paso-resumen" titulo="Resumen">
-          <ul className="font-lora text-sm text-tinta/85 flex flex-col gap-2 mb-3">
-            {resumen.lineas.map((l, i) => (
-              <li key={i} className="flex justify-between gap-4">
-                <span>{l.etiqueta}</span>
-                <span className={l.precio === null ? 'text-texto-2' : 'text-tinta tabular-nums'}>
-                  {l.precio === null ? 'precio según socio' : formatearPrecio(l.precio)}
-                </span>
-              </li>
-            ))}
-          </ul>
-          <p className="font-lora text-base text-tinta font-semibold flex justify-between gap-4 border-t border-gris-claro pt-3">
-            <span>Total{resumen.hayPendientes ? ' (sin socios)' : ''}</span>
-            <span className="tabular-nums">{formatearPrecio(resumen.total)}</span>
-          </p>
-          <p className="font-lora text-sm text-texto-2 mt-3">
-            El pago es por transferencia. Después de confirmar por mail, subís el comprobante hasta{' '}
-            {config.comprobante_horas_antes} horas antes del turno.
-          </p>
-        </Paso>
+          <Paso id="paso-resumen" titulo="Resumen">
+            <ul className="font-lora text-sm text-tinta/85 flex flex-col gap-2 mb-3">
+              {resumen.lineas.map((l, i) => (
+                <li key={i} className="flex justify-between gap-4">
+                  <span>{l.etiqueta}</span>
+                  <span className={l.precio === null ? 'text-texto-2' : 'text-tinta tabular-nums'}>
+                    {l.precio === null ? 'precio según socio' : formatearPrecio(l.precio)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="font-lora text-base text-tinta font-semibold flex justify-between gap-4 border-t border-gris-claro pt-3">
+              <span>Total{resumen.hayPendientes ? ' (sin socios)' : ''}</span>
+              <span className="tabular-nums">{formatearPrecio(resumen.total)}</span>
+            </p>
+            <p className="font-lora text-sm text-texto-2 mt-3">
+              El pago es por transferencia. Después de confirmar por mail, subís el comprobante hasta{' '}
+              {config.comprobante_horas_antes} horas antes del turno.
+            </p>
+          </Paso>
+        </div>
       </fieldset>
 
       {/* Booking bar: sticks to the bottom of the viewport while the form
           scrolls, inside the page width. It sits in the flow after the last
           step, so it never covers it. */}
-      <div className="sticky bottom-0 z-10 mt-10 -mx-4 sm:-mx-6 border-t border-gris-claro bg-dark px-4 sm:px-6 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      <div className="sticky bottom-0 z-30 mt-10 -mx-4 sm:-mx-6 border-t border-gris-claro bg-dark px-4 sm:px-6 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         {errorEnvio && <p role="alert" className="font-lora text-sm text-rojo-texto mb-2">{errorEnvio}</p>}
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-4 max-w-xl">
           <div className="min-w-0 flex-1 font-lora">
             <p className="text-sm text-tinta/85 truncate tabular-nums">{seleccionTexto}</p>
             <p className="flex items-baseline gap-2 min-w-0" aria-live="polite">

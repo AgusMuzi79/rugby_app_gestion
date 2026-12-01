@@ -19,6 +19,9 @@ export type TenisConfig = {
   alias_pago: string
   precio_nosocio_single: number
   precio_nosocio_dobles: number
+  // Days shown in the grid (today .. today + n − 1). 0 = the function did not
+  // send it (older one): diasDeVista falls back to anticipacion_dias + 1.
+  dias_vista: number
 }
 
 // Defaults of tenis_config (shared contract). The function's `config` wins.
@@ -35,6 +38,7 @@ export const CONFIG_DEFAULT: TenisConfig = {
   alias_pago: 'uncas.tenis.macro',
   precio_nosocio_single: 16000,
   precio_nosocio_dobles: 18000,
+  dias_vista: 0,
 }
 
 // Each server value replaces the default only when it has the right type
@@ -408,6 +412,7 @@ const MENSAJES: Record<string, string> = {
   comprobante_invalido: 'El comprobante tiene que ser una foto (JPG o PNG) o un PDF de hasta 5 MB.',
   comprobante_no_subido: 'No encontramos el archivo subido. Probá de nuevo.',
   comentario_largo: 'El comentario puede tener hasta 280 caracteres.',
+  fuera_de_vista: 'Ese día todavía no se puede ver. Elegí otro.',
 }
 
 export const CODIGOS_TENIS: readonly string[] = Object.keys(MENSAJES)
@@ -476,3 +481,333 @@ export const AVISO_SANCIONES = {
   titulo: 'Antes de confirmar',
   texto:  'Si no cumplís con la reserva (no te presentás o los jugadores no están bien cargados), se aplican sanciones: la primera vez es un aviso y después podés quedar suspendido para reservar. Si no se presentan, el titular paga el turno de todos.',
 } as const
+
+// ---------- grid and week like the member view (P16) ----------
+// Mirror of app/lib/tenis.ts + app/lib/tenisGrilla.ts for the public page.
+// The page is public: items carry court, times, type and title only. The
+// function already strips people; parsing rebuilds each item field by field
+// and a reservation always reads "Reservado", whatever else arrives.
+
+export type Color = { fondo: string; texto: string }
+
+// Same hex as app/constants/theme.ts (`tenis.web`, `tenis.*`, `tenisBloque`,
+// `calorTenis`), already AA-checked there.
+export const COLOR_RESERVA: Color = { fondo: '#10577D', texto: '#FFFFFF' }
+
+// Block type color key (tenis_tipos_bloque.color) → colors. The first five
+// are the system types; the rest, the ones the manager can pick.
+export const PALETA_BLOQUE: Record<string, Color> = {
+  coral: { fondo: '#F06B3A', texto: '#15110A' },
+  verde: { fondo: '#499A6B', texto: '#15110A' },
+  arena: { fondo: '#F5D580', texto: '#15110A' },
+  perla: { fondo: '#BABFC2', texto: '#15110A' },
+  hielo: { fondo: '#ACD2E7', texto: '#15110A' },
+  azul: { fondo: '#2F4FA8', texto: '#FFFFFF' },
+  violeta: { fondo: '#7B4FB8', texto: '#FFFFFF' },
+  rosa: { fondo: '#F29CC4', texto: '#15110A' },
+  naranja: { fondo: '#F5A04A', texto: '#15110A' },
+  celeste: { fondo: '#5FC9E0', texto: '#15110A' },
+  verde_agua: { fondo: '#4FBFA5', texto: '#15110A' },
+  marron: { fondo: '#8A5A3B', texto: '#FFFFFF' },
+  gris: { fondo: '#5F6469', texto: '#FFFFFF' },
+  lila: { fondo: '#C9B3F0', texto: '#15110A' },
+  amarillo: { fondo: '#FFF3A8', texto: '#15110A' },
+}
+
+export type NivelCalor = 'alto' | 'medio' | 'bajo' | 'completo'
+
+export const CALOR_TENIS: Record<NivelCalor, Color> = {
+  alto: { fondo: '#1F7A3D', texto: '#FFFFFF' },
+  medio: { fondo: '#E3B341', texto: '#15110A' },
+  bajo: { fondo: '#E8742F', texto: '#15110A' },
+  completo: { fondo: '#7A1F1F', texto: '#FFFFFF' },
+}
+
+export type TipoBloque = { clave: string; nombre: string; color: string; activo: boolean; orden: number }
+
+// The system types, used when the function does not send config.tipos_bloque.
+export const TIPOS_BLOQUE_DEFECTO: TipoBloque[] = [
+  { clave: 'torneo', nombre: 'Torneo', color: 'coral', activo: true, orden: 1 },
+  { clave: 'clase', nombre: 'Clase / Escuelita', color: 'verde', activo: true, orden: 2 },
+  { clave: 'entrenamiento', nombre: 'Entrenamiento', color: 'arena', activo: true, orden: 3 },
+  { clave: 'no_disponible', nombre: 'No disponible', color: 'perla', activo: true, orden: 4 },
+  { clave: 'en_suspenso', nombre: 'En suspenso', color: 'hielo', activo: true, orden: 5 },
+]
+
+// config.tipos_bloque; null when it is not a list (older function).
+export function parsearTiposBloque(raw: unknown): TipoBloque[] | null {
+  if (!Array.isArray(raw)) return null
+  return raw.flatMap((x): TipoBloque[] => {
+    if (!x || typeof x !== 'object') return []
+    const t = x as Record<string, unknown>
+    if (typeof t.clave !== 'string' || !t.clave) return []
+    return [{
+      clave: t.clave,
+      nombre: typeof t.nombre === 'string' && t.nombre.trim() ? t.nombre.trim() : t.clave,
+      color: typeof t.color === 'string' ? t.color : '',
+      activo: t.activo !== false,
+      orden: Number.isFinite(Number(t.orden)) ? Number(t.orden) : 0,
+    }]
+  }).sort((a, b) => a.orden - b.orden)
+}
+
+// One taken slot of the grid. `tipo`: 'reserva' (any booking), 'ocupado'
+// (older function, no type) or a block type key.
+export type ItemGrilla = {
+  cancha_id: string | null
+  inicio: string
+  fin: string
+  tipo: string
+  titulo: string | null
+  recurrente: boolean
+}
+
+const TIPO_RESERVA = 'reserva'
+const TIPO_OCUPADO = 'ocupado'
+
+function itemDesde(x: unknown, tipoFijo?: string): ItemGrilla | null {
+  if (!x || typeof x !== 'object') return null
+  const o = x as Record<string, unknown>
+  if (typeof o.inicio !== 'string' || typeof o.fin !== 'string') return null
+  if (Number.isNaN(Date.parse(o.inicio)) || Number.isNaN(Date.parse(o.fin))) return null
+  const tipo = tipoFijo ?? (typeof o.tipo === 'string' && o.tipo ? o.tipo : TIPO_OCUPADO)
+  return {
+    cancha_id: typeof o.cancha_id === 'string' ? o.cancha_id : null,
+    inicio: o.inicio,
+    fin: o.fin,
+    tipo,
+    titulo: tipoFijo || typeof o.titulo !== 'string' || !o.titulo.trim() ? null : o.titulo.trim(),
+    recurrente: o.recurrente === true,
+  }
+}
+
+// `disponibilidad.items`; an older function only sends `ocupados` (no type).
+export function parsearItems(items: unknown, ocupados?: unknown): ItemGrilla[] {
+  const lista = Array.isArray(items) ? items : Array.isArray(ocupados) ? ocupados : []
+  const tipoFijo = Array.isArray(items) ? undefined : TIPO_OCUPADO
+  return lista.map(x => itemDesde(x, tipoFijo)).filter((i): i is ItemGrilla => i !== null)
+}
+
+export function esReserva(item: Pick<ItemGrilla, 'tipo'>): boolean {
+  return item.tipo === TIPO_RESERVA
+}
+
+function esBloque(item: Pick<ItemGrilla, 'tipo'>): boolean {
+  return item.tipo !== TIPO_RESERVA && item.tipo !== TIPO_OCUPADO
+}
+
+export type EstiloItem = Color & { etiqueta: string }
+
+export function estiloItem(item: Pick<ItemGrilla, 'tipo'>, tipos: TipoBloque[]): EstiloItem {
+  if (item.tipo === TIPO_RESERVA) return { ...COLOR_RESERVA, etiqueta: 'Reservado' }
+  if (item.tipo === TIPO_OCUPADO) return { ...PALETA_BLOQUE.perla, etiqueta: 'Ocupado' }
+  const t = tipos.find(x => x.clave === item.tipo) ?? TIPOS_BLOQUE_DEFECTO.find(x => x.clave === item.tipo)
+  if (!t) return { ...PALETA_BLOQUE.perla, etiqueta: 'No disponible' }
+  return { ...(PALETA_BLOQUE[t.color] ?? PALETA_BLOQUE.perla), etiqueta: t.nombre }
+}
+
+// What a block reads: "Reservado" for any booking (never who plays), the
+// title of a block, or its type name.
+export function textoItem(item: ItemGrilla, tipos: TipoBloque[]): string {
+  if (!esBloque(item)) return estiloItem(item, tipos).etiqueta
+  return item.titulo || estiloItem(item, tipos).etiqueta
+}
+
+// Legend: bookings, then the active block types in order.
+export function leyendaTenis(tipos: TipoBloque[]): EstiloItem[] {
+  return [
+    { ...COLOR_RESERVA, etiqueta: 'Reservado' },
+    ...tipos.filter(t => t.activo).map(t => ({ ...(PALETA_BLOQUE[t.color] ?? PALETA_BLOQUE.perla), etiqueta: t.nombre })),
+  ]
+}
+
+type ConfigFilas = Pick<TenisConfig, 'hora_desde' | 'hora_hasta' | 'modulo_min'>
+
+function minutos(hora: string): number {
+  const [h, m] = hora.slice(0, 5).split(':').map(Number)
+  return h * 60 + m
+}
+
+function horaDeMinutos(min: number): string {
+  return `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
+}
+
+// The config with that day's hours; closed or invalid hours keep the general ones.
+export function configDelDia<T extends ConfigFilas>(config: T, horario: HorarioDia | null | undefined): T {
+  if (!horario || !(minutos(horario.hasta) > minutos(horario.desde))) return config
+  return { ...config, hora_desde: horario.desde, hora_hasta: horario.hasta }
+}
+
+// Start of each row: 08:00, 08:30 … 21:30.
+export function filasGrilla(cfg: ConfigFilas): string[] {
+  const paso = Math.max(5, cfg.modulo_min)
+  const filas: string[] = []
+  for (let t = minutos(cfg.hora_desde); t < minutos(cfg.hora_hasta); t += paso) filas.push(horaDeMinutos(t))
+  return filas
+}
+
+function inicioDelDia(fecha: string): number {
+  return Date.parse(`${fecha}T00:00:00-03:00`)
+}
+
+export type Posicion = { fila: number; filas: number }
+
+// Where an item goes in the grid of `fecha`, clipped to the hours; null if it
+// does not fall inside them.
+export function posicionItem(item: Pick<ItemGrilla, 'inicio' | 'fin'>, fecha: string, cfg: ConfigFilas): Posicion | null {
+  const base = inicioDelDia(fecha)
+  const desde = minutos(cfg.hora_desde)
+  const paso = Math.max(5, cfg.modulo_min)
+  const ini = Math.max(desde, (Date.parse(item.inicio) - base) / 60_000)
+  const fin = Math.min(minutos(cfg.hora_hasta), (Date.parse(item.fin) - base) / 60_000)
+  if (!(fin > ini)) return null
+  const fila = Math.floor((ini - desde) / paso)
+  return { fila, filas: Math.max(1, Math.ceil((fin - desde) / paso) - fila) }
+}
+
+// Items of each court with their position; one without court goes to all.
+export function itemsPorCancha(
+  items: ItemGrilla[],
+  canchas: Cancha[],
+  fecha: string,
+  cfg: ConfigFilas,
+): Record<string, (ItemGrilla & Posicion)[]> {
+  const r: Record<string, (ItemGrilla & Posicion)[]> = {}
+  for (const c of canchas) r[c.id] = []
+  for (const it of items) {
+    const pos = posicionItem(it, fecha, cfg)
+    if (!pos) continue
+    for (const id of it.cancha_id === null ? canchas.map(c => c.id) : [it.cancha_id]) r[id]?.push({ ...it, ...pos })
+  }
+  for (const id of Object.keys(r)) r[id].sort((a, b) => a.fila - b.fila)
+  return r
+}
+
+// Bookings (not blocks) per court and for the day, for the headers.
+export function reservasPorCancha(items: ItemGrilla[], canchas: Cancha[]): { porCancha: Record<string, number>; total: number } {
+  const porCancha: Record<string, number> = Object.fromEntries(canchas.map(c => [c.id, 0]))
+  let total = 0
+  for (const it of items) {
+    if (!esReserva(it) || it.cancha_id === null || !(it.cancha_id in porCancha)) continue
+    porCancha[it.cancha_id]++
+    total++
+  }
+  return { porCancha, total }
+}
+
+// Rows (may be fractional) from the top of the grid to the current time; null
+// when `fecha` is not today or the time is outside the hours.
+export function lineaAhora(fecha: string, ahoraMs: number, cfg: ConfigFilas): number | null {
+  if (hoyArgentina(new Date(ahoraMs)) !== fecha) return null
+  const min = (ahoraMs - inicioDelDia(fecha)) / 60_000
+  const desde = minutos(cfg.hora_desde)
+  if (min < desde || min > minutos(cfg.hora_hasta)) return null
+  return (min - desde) / Math.max(5, cfg.modulo_min)
+}
+
+// "AAAA-MM-DD" + n days.
+function sumarDiasFecha(fecha: string, n: number): string {
+  const [y, m, d] = fecha.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10)
+}
+
+// Today .. today + n − 1; at least today.
+export function diasVista(hoy: string, n: number): string[] {
+  return Array.from({ length: Math.max(1, Math.floor(n) || 1) }, (_, i) => sumarDiasFecha(hoy, i))
+}
+
+// Days that can be seen, as tenis_dias_vista(): at least the bookable ones.
+export function diasDeVista(cfg: Pick<TenisConfig, 'dias_vista' | 'anticipacion_dias'>): number {
+  return Math.max(cfg.dias_vista, cfg.anticipacion_dias + 1)
+}
+
+export function esDiaReservable(fecha: string, hoy: string, anticipacion: number): boolean {
+  return fecha >= hoy && fecha <= sumarDiasFecha(hoy, anticipacion)
+}
+
+export function vecinosDia(fecha: string, dias: string[]): { anterior: string | null; siguiente: string | null } {
+  const i = dias.indexOf(fecha)
+  return {
+    anterior: i > 0 ? dias[i - 1] : null,
+    siguiente: i >= 0 && i < dias.length - 1 ? dias[i + 1] : null,
+  }
+}
+
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
+
+// "martes 1 de diciembre"
+export function fechaLarga(fecha: string): string {
+  const [, m, d] = fecha.split('-').map(Number)
+  return `${DIAS[new Date(fecha + 'T12:00:00Z').getUTCDay()]} ${d} de ${MESES[m - 1] ?? ''}`
+}
+
+// Key of one grid cell (court + local start).
+export function claveCelda(canchaId: string, fecha: string, hora: string): string {
+  return `${canchaId}|${Date.parse(inicioIso(fecha, hora))}`
+}
+
+// Free starts of the function (`disponibilidad.libres[modalidad]`) by cell:
+// a tap on a cell books exactly the start the function offered.
+export function iniciosPorCelda(libres: unknown, modalidad: Modalidad): Map<string, string> {
+  const r = new Map<string, string>()
+  const lista = libres && typeof libres === 'object' ? (libres as Record<string, unknown>)[modalidad] : undefined
+  if (!Array.isArray(lista)) return r
+  for (const x of lista) {
+    if (!x || typeof x !== 'object') continue
+    const l = x as Partial<Libre>
+    if (typeof l.cancha_id !== 'string' || typeof l.inicio !== 'string') continue
+    const ms = Date.parse(l.inicio)
+    if (!Number.isNaN(ms)) r.set(`${l.cancha_id}|${ms}`, l.inicio)
+  }
+  return r
+}
+
+// Half or more free: high; a quarter or more: medium; any: low.
+export function nivelCalor(libres: number, total: number): NivelCalor {
+  if (total <= 0 || libres <= 0) return 'completo'
+  const r = libres / total
+  return r >= 0.5 ? 'alto' : r >= 0.25 ? 'medio' : 'bajo'
+}
+
+export function textoDisponibles(libres: number): string {
+  if (libres <= 0) return 'Completo'
+  return libres === 1 ? '1 disponible' : `${libres} disponibles`
+}
+
+export type SlotSemana = { hora: string; libres: number; total: number }
+export type DiaSemana = { fecha: string; reservable: boolean; abierto: boolean; slots: SlotSemana[] }
+
+function num(v: unknown): number {
+  const n = typeof v === 'string' ? Number(v) : v
+  return typeof n === 'number' && Number.isFinite(n) ? n : 0
+}
+
+// `semana.dias` → [{fecha, reservable, abierto, slots:[{hora, libres, total}]}].
+export function parsearSemana(raw: unknown): DiaSemana[] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((d): DiaSemana[] => {
+    if (!d || typeof d !== 'object') return []
+    const o = d as Record<string, unknown>
+    if (typeof o.fecha !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(o.fecha)) return []
+    const slots = Array.isArray(o.slots) ? o.slots.flatMap((s): SlotSemana[] => {
+      if (!s || typeof s !== 'object') return []
+      const x = s as Record<string, unknown>
+      if (typeof x.hora !== 'string' || !/^\d{2}:\d{2}/.test(x.hora)) return []
+      return [{ hora: x.hora.slice(0, 5), libres: num(x.libres), total: num(x.total) }]
+    }) : []
+    const h = o.horario && typeof o.horario === 'object' ? o.horario as Record<string, unknown> : null
+    return [{ fecha: o.fecha, reservable: o.reservable === true, abierto: h?.abierto !== false, slots }]
+  })
+}
+
+export function paginar<T>(lista: T[], porPagina: number): T[][] {
+  const n = Math.max(1, Math.floor(porPagina) || 1)
+  const r: T[][] = []
+  for (let i = 0; i < lista.length; i += n) r.push(lista.slice(i, i + n))
+  return r
+}
+
+// An older function answers an unknown action with { error: 'Acción desconocida' }.
+export function esAccionDesconocida(error: string): boolean {
+  return error === 'Acción desconocida'
+}

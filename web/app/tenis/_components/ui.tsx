@@ -17,7 +17,7 @@ export function Seccion({ titulo, children }: { titulo: string; children: React.
 export function Paso({ id, titulo, children }: { id: string; titulo: string; children: React.ReactNode }) {
   return (
     <section aria-labelledby={`${id}-titulo`} className="border-t border-gris-claro pt-6 mt-8 first:border-t-0 first:pt-0 first:mt-0 scroll-mt-6">
-      <h2 id={`${id}-titulo`} tabIndex={-1} className="font-playfair italic text-xl text-tinta mb-4 outline-none">{titulo}</h2>
+      <h2 id={`${id}-titulo`} tabIndex={-1} className="font-playfair italic text-xl text-tinta mb-4 outline-none scroll-mt-6">{titulo}</h2>
       {children}
     </section>
   )

@@ -4,12 +4,21 @@
 // sesión). Feature reservas-tenis, migración 20261112000000_reservas_tenis.
 //
 // Actions (body.action), todas POST:
-//   disponibilidad        — { fecha:'AAAA-MM-DD' } canchas, turnos ocupados (sin nombres) y turnos
-//                           libres por modalidad (sólo los que no dejan un hueco inválido:
-//                           dejaHuecoValido). Sólo hoy .. hoy + anticipacion_dias. Respeta el horario
-//                           de ese día de semana (tenis_horarios, migración 20261128000000; sin fila,
-//                           el de tenis_config): devuelve `horario: {desde, hasta}` (null = cerrado) y
-//                           la semana en `config.horarios`.
+//   disponibilidad        — { fecha:'AAAA-MM-DD' } de hoy a hoy + dias_vista − 1, como el socio (fuera:
+//                           fuera_de_vista). Devuelve canchas; `items`, la grilla pública: reservas como
+//                           "Reservado" y bloques con su tipo y título, nunca nombres, DNI ni ids
+//                           (itemsPublicos); `ocupados`, lo mismo sin tipo (para la web anterior);
+//                           `reservable` (dentro de anticipacion_dias y abierto) y los turnos libres por
+//                           modalidad, sólo si es reservable (turnosLibresDia: solape, optimizador salvo
+//                           hoy y plazo del invitado). Respeta el horario de ese día de semana
+//                           (tenis_horarios; sin fila, el de tenis_config): `horario: {desde, hasta}`
+//                           (null = cerrado). En `config`: la semana (`horarios`), la vista
+//                           (`dias_vista`) y los tipos de bloque (`tipos_bloque`) para la leyenda.
+//   semana                — { desde, dias? (1–31), modalidad } por día de la vista y por media hora,
+//                           cuántas canchas se pueden reservar: [{fecha, reservable, horario:{desde,
+//                           hasta, abierto}, slots:[{hora, libres, total}]}] (el formato de
+//                           tenis_disponibilidad_semana del socio, con las reglas del invitado).
+//                           Límite por IP (LIMITE_CONSULTA_IP).
 //   reservar              — { cancha_id, inicio (ISO), modalidad, titular:{dni,nombre,apellido,email},
 //                           jugadores:[{dni, nombre?, apellido?}], comentario? (hasta 280) } (singles 1,
 //                           dobles 3, sin el titular).
@@ -50,13 +59,13 @@ import {
   COMPROBANTE_MAX_BYTES,
   CONTENT_TYPE_COMPROBANTE,
   UUID_RE,
+  clavesLimiteConsulta,
   clavesLimiteInvitado,
   codigoDeError,
-  dejaHuecoValido,
   describirTurno,
-  diaSemanaIso,
-  duracionMin,
   dentroDeAnticipacion,
+  dentroDeVista,
+  diasVistaInvitado,
   configDelDia,
   escapeHtml,
   fechaLocal,
@@ -71,20 +80,26 @@ import {
   horaInicioReal,
   horaLocal,
   instanteLocal,
+  itemsPublicos,
   jugadoresRequeridos,
   linkConfirmacion,
   motivoTenis,
   normalizarDni,
   normalizarEmail,
   normalizarNombre,
+  parsearPedidoSemana,
   pathComprobanteValido,
   sumarDias,
+  tiposBloquePublicos,
   tokenConForma,
+  turnosLibresDia,
   validarTurno,
   type ClaveLimite,
   type HorarioSemana,
+  type ItemPublico,
   type Modalidad,
   type TenisConfig,
+  type TipoBloquePublico,
 } from '../_shared/tenisReglas.ts'
 import { cargarConfig, cargarHorarios } from '../_shared/tenisNotificar.ts'
 
@@ -153,6 +168,7 @@ async function atender(req: Request): Promise<Response> {
   try {
     switch (body.action) {
       case 'disponibilidad':        return await handleDisponibilidad(body)
+      case 'semana':                return await handleSemana(body, ipCliente((n) => req.headers.get(n)))
       case 'reservar':              return await handleReservar(body, ipCliente((n) => req.headers.get(n)))
       case 'confirmar':             return await handleConfirmar(body)
       case 'subir-comprobante':     return await handleSubirComprobante(body)
@@ -164,77 +180,86 @@ async function atender(req: Request): Promise<Response> {
   }
 }
 
-// ─── disponibilidad ───────────────────────────────────────────────────────────
+// ─── disponibilidad y semana ──────────────────────────────────────────────────
 
-interface Ocupado { cancha_id: string; inicio: string; fin: string }
+interface Ocupacion {
+  canchaIds: string[]
+  canchas: { id: string; nombre: string }[]
+  reservas: unknown[]
+  bloques: unknown[]
+}
 
-async function handleDisponibilidad(body: Record<string, unknown>): Promise<Response> {
-  const fecha = body.fecha
-  if (!fechaValida(fecha)) return rechazo('parametros')
-  const [cfg, horarios] = await Promise.all([cargarConfig(), cargarHorarios()])
-  const ahora = new Date()
-  if (!dentroDeAnticipacion(fecha, ahora, cfg)) return rechazo('anticipacion')
-  // Apertura y cierre de ese día: los turnos libres y el optimizador se miden contra ellos.
-  const horario = horarioDelDia(fecha, horarios, cfg)
-  const cfgDia = configDelDia(cfg, horario)
-
-  const desdeDia = instanteLocal(fecha, '00:00')
-  const hastaDia = instanteLocal(sumarDias(fecha, 1), '00:00')
-
+/**
+ * Canchas activas, reservas vivas y bloques activos de [desde, hasta] (fechas locales). De las
+ * reservas sólo se lee cancha, inicio y fin: nada de personas sale de la base.
+ */
+async function cargarOcupacion(desde: string, hasta: string): Promise<Ocupacion | Response> {
+  const desdeTs = instanteLocal(desde, '00:00').toISOString()
+  const hastaTs = instanteLocal(sumarDias(hasta, 1), '00:00').toISOString()
   const [canchasRes, reservasRes, bloquesRes] = await Promise.all([
     supabaseAdmin.from('tenis_canchas').select('id, nombre, orden').eq('activa', true).order('orden'),
     supabaseAdmin
       .from('tenis_reservas')
       .select('cancha_id, inicio, fin')
       .in('estado', ESTADOS_ACTIVOS)
-      .lt('inicio', hastaDia.toISOString())
-      .gt('fin', desdeDia.toISOString()),
+      .lt('inicio', hastaTs)
+      .gt('fin', desdeTs),
     supabaseAdmin
       .from('tenis_bloques')
-      .select('cancha_id, dia_semana, fecha, hora_desde, hora_hasta, vigente_desde, vigente_hasta')
+      .select('cancha_id, tipo, titulo, fecha, dia_semana, hora_desde, hora_hasta, vigente_desde, vigente_hasta')
       .eq('activo', true)
-      .or(`fecha.eq.${fecha},dia_semana.eq.${diaSemanaIso(fecha)}`),
+      .or(`and(fecha.gte.${desde},fecha.lte.${hasta}),dia_semana.not.is.null`),
   ])
   if (canchasRes.error) return errorInterno('tenis_canchas', canchasRes.error)
   if (reservasRes.error) return errorInterno('tenis_reservas', reservasRes.error)
   if (bloquesRes.error) return errorInterno('tenis_bloques', bloquesRes.error)
-
   const canchas = (canchasRes.data ?? []).map((c) => ({ id: c.id as string, nombre: c.nombre as string }))
-  const ocupados: Ocupado[] = (reservasRes.data ?? []).map((r) => ({
-    cancha_id: r.cancha_id as string,
-    inicio: new Date(r.inicio as string).toISOString(),
-    fin: new Date(r.fin as string).toISOString(),
-  }))
+  return { canchas, canchaIds: canchas.map((c) => c.id), reservas: reservasRes.data ?? [], bloques: bloquesRes.data ?? [] }
+}
 
-  for (const b of bloquesRes.data ?? []) {
-    // Recurrentes: sólo dentro de su vigencia. Puntuales: ya filtrados por fecha.
-    if (b.dia_semana != null) {
-      if (b.vigente_desde && fecha < (b.vigente_desde as string)) continue
-      if (b.vigente_hasta && fecha > (b.vigente_hasta as string)) continue
-    }
-    const inicio = instanteLocal(fecha, b.hora_desde as string).toISOString()
-    // hora_hasta '24:00' = hasta la medianoche (como tenis_bloques_dia en la base).
-    const hasta = b.hora_hasta as string
-    const fin = (hasta.startsWith('24:') ? instanteLocal(sumarDias(fecha, 1), '00:00') : instanteLocal(fecha, hasta)).toISOString()
-    const destino = b.cancha_id ? [b.cancha_id as string] : canchas.map((c) => c.id)
-    for (const cancha_id of destino) ocupados.push({ cancha_id, inicio, fin })
+/** Tipos de bloque para la leyenda. Si no se pueden leer, la web usa los de sistema. */
+async function cargarTiposBloque(): Promise<TipoBloquePublico[] | null> {
+  const { data, error } = await supabaseAdmin.from('tenis_tipos_bloque').select('clave, nombre, color, activo, orden')
+  if (error) {
+    console.error('tenis-invitados: no se pudo leer tenis_tipos_bloque:', error.message)
+    return null
   }
+  return tiposBloquePublicos(data)
+}
+
+async function handleDisponibilidad(body: Record<string, unknown>): Promise<Response> {
+  const fecha = body.fecha
+  if (!fechaValida(fecha)) return rechazo('parametros')
+  const [cfg, horarios, tipos] = await Promise.all([cargarConfig(), cargarHorarios(), cargarTiposBloque()])
+  const ahora = new Date()
+  // Se mira como el socio (dias_vista); se reserva sólo dentro de anticipacion_dias.
+  if (!dentroDeVista(fecha, ahora, cfg)) return rechazo('fuera_de_vista')
+  // Apertura y cierre de ese día: los turnos libres y el optimizador se miden contra ellos.
+  const horario = horarioDelDia(fecha, horarios, cfg)
+  const reservable = horario !== null && dentroDeAnticipacion(fecha, ahora, cfg)
+
+  const o = await cargarOcupacion(fecha, fecha)
+  if (o instanceof Response) return o
+  const items = itemsPublicos(fecha, o.reservas, o.bloques, o.canchaIds)
 
   return json({
     ok: true,
     fecha,
-    config: configPublica(cfg, horarios),
+    config: configPublica(cfg, horarios, tipos),
     horario,
-    canchas,
-    ocupados,
+    reservable,
+    canchas: o.canchas,
+    items,
+    // Web anterior (sin `items`): lo ocupado sin tipo.
+    ocupados: items.map((i) => ({ cancha_id: i.cancha_id, inicio: i.inicio, fin: i.fin })),
     libres: {
-      singles: horario ? turnosLibres(fecha, 'singles', canchas, ocupados, ahora, cfgDia) : [],
-      dobles: horario ? turnosLibres(fecha, 'dobles', canchas, ocupados, ahora, cfgDia) : [],
+      singles: reservable ? turnosLibres(fecha, 'singles', o.canchaIds, items, ahora, configDelDia(cfg, horario)) : [],
+      dobles: reservable ? turnosLibres(fecha, 'dobles', o.canchaIds, items, ahora, configDelDia(cfg, horario)) : [],
     },
   })
 }
 
-function configPublica(cfg: TenisConfig, horarios: HorarioSemana[]) {
+function configPublica(cfg: TenisConfig, horarios: HorarioSemana[], tipos: TipoBloquePublico[] | null) {
   return {
     hora_desde: cfg.hora_desde,
     hora_hasta: cfg.hora_hasta,
@@ -244,6 +269,7 @@ function configPublica(cfg: TenisConfig, horarios: HorarioSemana[]) {
     singles_min: cfg.singles_min,
     dobles_min: cfg.dobles_min,
     anticipacion_dias: cfg.anticipacion_dias,
+    dias_vista: diasVistaInvitado(cfg),
     hold_min: cfg.hold_min,
     comprobante_horas_antes: cfg.comprobante_horas_antes,
     alias_pago: cfg.alias_pago,
@@ -251,34 +277,62 @@ function configPublica(cfg: TenisConfig, horarios: HorarioSemana[]) {
     precio_socio_dobles: cfg.precio_socio_dobles,
     precio_nosocio_single: cfg.precio_nosocio_single,
     precio_nosocio_dobles: cfg.precio_nosocio_dobles,
+    // Sin la tabla, no se manda: la web usa los tipos de sistema.
+    ...(tipos ? { tipos_bloque: tipos } : {}),
   }
 }
 
+/** Turnos libres de una modalidad, uno por cancha y hora (formato `libres` de siempre). */
 function turnosLibres(
   fecha: string,
   modalidad: Modalidad,
-  canchas: { id: string }[],
-  ocupados: Ocupado[],
+  canchaIds: string[],
+  ocupados: ItemPublico[],
   ahora: Date,
   cfg: TenisConfig,
 ) {
   const libres: { cancha_id: string; inicio: string; hora: string; hora_real: string }[] = []
-  const primero = instanteLocal(fecha, cfg.hora_desde)
-  const ultimo = instanteLocal(fecha, cfg.hora_hasta).getTime() - duracionMin(modalidad, cfg) * 60_000
-  for (const cancha of canchas) {
-    const suyos = ocupados.filter((o) => o.cancha_id === cancha.id)
-    for (let t = primero.getTime(); t <= ultimo; t += cfg.modulo_min * 60_000) {
-      const inicio = new Date(t)
-      if (validarTurno(inicio, modalidad, ahora, cfg) !== null) continue
-      const fin = finTurno(inicio, modalidad, cfg).getTime()
-      const pisa = suyos.some((o) => new Date(o.inicio).getTime() < fin && new Date(o.fin).getTime() > t)
-      // Optimizador (regla fija, misma que la base): sin huecos de menos de singles_min, salvo hoy.
-      if (!pisa && dejaHuecoValido(inicio, modalidad, suyos, ahora, cfg)) {
-        libres.push({ cancha_id: cancha.id, inicio: inicio.toISOString(), hora: horaLocal(inicio), hora_real: horaInicioReal(inicio, cfg) })
-      }
+  for (const t of turnosLibresDia({ fecha, modalidad, canchaIds, ocupados, ahora, cfg })) {
+    for (const cancha_id of t.canchas) {
+      libres.push({ cancha_id, inicio: t.inicio.toISOString(), hora: horaLocal(t.inicio), hora_real: horaInicioReal(t.inicio, cfg) })
     }
   }
   return libres
+}
+
+async function handleSemana(body: Record<string, unknown>, ip: string | null): Promise<Response> {
+  const [cfg, horarios] = await Promise.all([cargarConfig(), cargarHorarios()])
+  const ahora = new Date()
+  const pedido = parsearPedidoSemana(body, ahora, cfg)
+  if (!pedido.ok) return rechazo(pedido.codigo)
+
+  // Es la consulta más pesada: límite por IP antes de tocar reservas y bloques.
+  const claveHmac = claveLimite()
+  if (!claveHmac) return errorInterno('limite', 'sin clave HMAC')
+  const limite = await limitarClaves(await clavesLimiteConsulta(ip, claveHmac))
+  if (limite === 'error') return errorInterno('limite', 'tenis_invitados_intentos no respondió')
+  if (limite === 'limitado') return rechazo('limitado')
+
+  const { fechas, modalidad } = pedido
+  const o = await cargarOcupacion(fechas[0], fechas[fechas.length - 1])
+  if (o instanceof Response) return o
+
+  const dias = fechas.map((fecha) => {
+    const horario = horarioDelDia(fecha, horarios, cfg)
+    const items = itemsPublicos(fecha, o.reservas, o.bloques, o.canchaIds)
+    const turnos = horario
+      ? turnosLibresDia({ fecha, modalidad, canchaIds: o.canchaIds, ocupados: items, ahora, cfg: configDelDia(cfg, horario) })
+      : []
+    return {
+      fecha,
+      reservable: horario !== null && dentroDeAnticipacion(fecha, ahora, cfg),
+      horario: horario
+        ? { desde: horario.desde, hasta: horario.hasta, abierto: true }
+        : { desde: cfg.hora_desde.slice(0, 5), hasta: cfg.hora_hasta.slice(0, 5), abierto: false },
+      slots: turnos.map((t) => ({ hora: horaLocal(t.inicio), libres: t.canchas.length, total: o.canchaIds.length })),
+    }
+  })
+  return json({ ok: true, modalidad, dias })
 }
 
 // ─── reservar ─────────────────────────────────────────────────────────────────
@@ -408,9 +462,17 @@ function jugadoresPublicos(lista: unknown): { nombre: string; cargo: number; mot
 // Cuenta pedidos por clave en la ventana; si alguna llegó al máximo no registra nada y rechaza.
 // No es atómico entre pedidos simultáneos: como mucho deja pasar uno o dos de más.
 async function limitar(dni: string, email: string, ip: string | null): Promise<'ok' | 'limitado' | 'error'> {
-  const claveHmac = Deno.env.get('TENIS_HMAC_KEY') || Deno.env.get('RECUPERO_HMAC_KEY') || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+  const claveHmac = claveLimite()
   if (!claveHmac) return 'error'
-  const claves: ClaveLimite[] = await clavesLimiteInvitado({ dni, email, ip }, claveHmac)
+  return await limitarClaves(await clavesLimiteInvitado({ dni, email, ip }, claveHmac))
+}
+
+function claveLimite(): string | undefined {
+  return Deno.env.get('TENIS_HMAC_KEY') || Deno.env.get('RECUPERO_HMAC_KEY') || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+}
+
+async function limitarClaves(claves: ClaveLimite[]): Promise<'ok' | 'limitado' | 'error'> {
+  if (claves.length === 0) return 'ok'
   for (const c of claves) {
     const desde = new Date(Date.now() - c.ventanaSegundos * 1000).toISOString()
     const { count, error } = await supabaseAdmin

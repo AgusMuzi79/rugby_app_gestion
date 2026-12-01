@@ -15,9 +15,9 @@ export default async function ConfirmarTenisPage({
   const { t } = await searchParams
   const token = typeof t === 'string' && t.trim() ? t.trim() : null
   return (
-    <>
+    <div className="max-w-xl">
       <h1 className="font-playfair italic text-3xl text-tinta mb-8">Tu reserva de tenis</h1>
       <Confirmar token={token} />
-    </>
+    </div>
   )
 }
