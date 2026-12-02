@@ -42,6 +42,7 @@ type Fila = Record<string, unknown>
 function baseSimulada(tablas: Record<string, Fila[]>) {
   const requests: { tabla: string; filtros: number }[] = []
   const updates: { tabla: string; valores: Fila; ids: unknown[] }[] = []
+  const inserts: { tabla: string; filas: Fila[] }[] = []
 
   function from(tabla: string) {
     let filas = [...(tablas[tabla] ?? [])]
@@ -54,6 +55,7 @@ function baseSimulada(tablas: Record<string, Fila[]>) {
     const q = {
       select() { return q },
       update(valores: Fila) { actualizacion = valores; return q },
+      insert(nuevas: Fila[]) { inserts.push({ tabla, filas: nuevas }); return Promise.resolve({ error: null }) },
       in(col: string, valores: unknown[]) {
         filtros++
         if (actualizacion && col === 'id') idsActualizados = valores
@@ -79,10 +81,12 @@ function baseSimulada(tablas: Record<string, Fila[]>) {
     return q
   }
 
-  return { db: { from }, requests, updates }
+  return { db: { from }, requests, updates, inserts }
 }
 
 const TOKEN = (n: number | string) => `ExponentPushToken[${n}]`
+
+const unRecordatorioBase = [{ profileId: 'p1', nombreDestinatario: 'Uno', items: [{ socioId: 's1', nombre: 'Uno', propio: true, mesesImpagos: 1, deudaVencida: 10 }] }]
 
 function fetchOk(llamadas: unknown[][] = []): FetchLike {
   return async (_url, init) => {
@@ -344,6 +348,28 @@ async function main() {
     assert.equal(llamadas.flat().length, 2)
     const sellados = updates.filter((u) => u.tabla === 'socios').flatMap((u) => u.ids)
     assert.deepEqual(sellados, ['s1'])
+  })
+
+  await caso('enviarPushRecordatoriosDeuda: guarda el aviso en la bandeja de todos, tengan o no token', async () => {
+    const { db, inserts } = baseSimulada({ push_tokens: [{ usuario_id: 'p1', token: TOKEN(1) }] })
+    await enviarPushRecordatoriosDeuda(db, [
+      { profileId: 'p1', nombreDestinatario: 'Uno', items: [{ socioId: 's1', nombre: 'Uno', propio: true, mesesImpagos: 1, deudaVencida: 10 }] },
+      { profileId: 'p2', nombreDestinatario: 'Dos', items: [{ socioId: 's2', nombre: 'Dos', propio: true, mesesImpagos: 2, deudaVencida: 20 }] },
+    ], { fetchImpl: fetchOk(), log: () => {} })
+    const filas = inserts.filter((i) => i.tabla === 'bandeja_notificaciones').flatMap((i) => i.filas)
+    assert.deepEqual(filas.map((f) => f.usuario_id), ['p1', 'p2'])
+    assert.ok(filas.every((f) => f.tipo === 'recordatorio_deuda' && typeof f.titulo === 'string' && f.titulo !== ''))
+  })
+
+  await caso('enviarPushRecordatoriosDeuda: si la bandeja falla el push sale igual', async () => {
+    const { db } = baseSimulada({ push_tokens: [{ usuario_id: 'p1', token: TOKEN(1) }] })
+    const roto = {
+      from: (t: string) => t === 'bandeja_notificaciones' ? { insert: () => { throw new Error('caída') } } : db.from(t),
+    }
+    const llamadas: unknown[][] = []
+    const resumen = await enviarPushRecordatoriosDeuda(roto, unRecordatorioBase, { fetchImpl: fetchOk(llamadas), log: () => {} })
+    assert.equal(resumen.enviados, 1)
+    assert.equal(llamadas.flat().length, 1)
   })
 
   const unRecordatorio = [{ profileId: 'p1', nombreDestinatario: 'Uno', items: [{ socioId: 's1', nombre: 'Uno', propio: true, mesesImpagos: 1, deudaVencida: 10 }] }]

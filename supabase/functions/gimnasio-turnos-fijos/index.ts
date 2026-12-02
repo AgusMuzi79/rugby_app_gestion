@@ -28,6 +28,7 @@
 
 import { supabaseAdmin } from '../_shared/supabase-admin.ts'
 import { corsHeaders, jsonOk, jsonError } from '../_shared/cors.ts'
+import { guardarEnBandeja, type EntradaBandeja } from '../_shared/bandeja.ts'
 import {
   enviarPush,
   esTokenExpo,
@@ -111,6 +112,22 @@ Deno.serve(async (req: Request) => {
 
   if (avisos.length === 0 && bajas.length === 0) {
     return jsonOk({ ...respuesta, enviados: 0, fallidos: 0, sin_token: 0, ...(dryRun ? { a_enviar: 0 } : {}) })
+  }
+
+  // Bandeja de notificaciones: cada aviso y baja para el perfil del socio, tenga o no token y
+  // aunque después falle la lectura de tokens. No lanza.
+  if (!dryRun) {
+    const entradas: EntradaBandeja[] = []
+    const aBandeja = (lista: ItemFalta[], tipo: 'aviso' | 'baja') => {
+      for (const it of lista) {
+        if (!it.profile_id) continue
+        const m = tipo === 'aviso' ? mensajeAviso(it, '', it.franja_id) : mensajeBaja(it, '', it.franja_id)
+        entradas.push({ usuarioId: it.profile_id, titulo: m.title, cuerpo: m.body, data: m.data })
+      }
+    }
+    aBandeja(avisos, 'aviso')
+    aBandeja(bajas, 'baja')
+    await guardarEnBandeja(supabaseAdmin, entradas)
   }
 
   // 3. Tokens de push del perfil propio de cada socio a notificar.

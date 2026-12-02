@@ -20,6 +20,7 @@
 
 import { supabaseAdmin } from '../_shared/supabase-admin.ts'
 import { corsHeaders, jsonOk, jsonError } from '../_shared/cors.ts'
+import { entradasParaUsuarios, guardarEnBandeja } from '../_shared/bandeja.ts'
 
 const MP_API = 'https://api.mercadopago.com'
 
@@ -381,6 +382,13 @@ async function notificarSecretaria(titulo: string, cuerpo: string): Promise<void
 
   if (!profiles?.length) return
   const profileIds = profiles.map(p => p.id)
+
+  // Bandeja de notificaciones: todos los destinatarios, tengan o no token. El push no lleva
+  // `data`; en la bandeja se guarda con tipo 'cobro_fallido'. No lanza.
+  await guardarEnBandeja(
+    supabaseAdmin,
+    entradasParaUsuarios(profileIds, { titulo, cuerpo, data: { type: 'cobro_fallido' } }),
+  )
 
   const { data: tokens } = await supabaseAdmin
     .from('push_tokens')

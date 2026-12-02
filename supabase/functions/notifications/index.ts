@@ -2,6 +2,7 @@ import { supabaseAdmin } from '../_shared/supabase-admin.ts'
 import { corsHeaders, jsonOk, jsonError } from '../_shared/cors.ts'
 import { tutorProfileIds } from '../_shared/tutores.ts'
 import { leerEstadoReclamo, pushFalloEntero } from '../_shared/aviso-noticia.ts'
+import { entradasParaUsuarios, guardarEnBandeja } from '../_shared/bandeja.ts'
 
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send'
 const EXPO_PUSH_CHUNK_SIZE = 100
@@ -168,8 +169,10 @@ async function notificarLesion(p: NotifPayload): Promise<void> {
   const titulo  = `Lesión Grado ${p.grado ?? '?'} — ${p.divisionNombre}`
   const mensaje = `${p.jugadorNombre} fue registrado con lesión de grado ${p.grado ?? '?'}.`
   const { ids, tokens } = await getDestinatariosRol('subcomision')
+  const data = { type: 'lesion', jugadorId: p.jugadorId }
+  await guardarBandeja(ids, titulo, mensaje, data)
   await Promise.allSettled([
-    enviarExpoPush(tokens, titulo, mensaje, { type: 'lesion', jugadorId: p.jugadorId }),
+    enviarExpoPush(tokens, titulo, mensaje, data),
     guardarNotificacion(titulo, mensaje, ids, 'lesion', p.jugadorId),
   ])
 }
@@ -178,8 +181,10 @@ async function notificarFichaje(p: NotifPayload): Promise<void> {
   const titulo  = `Nuevo Fichaje — ${p.divisionNombre}`
   const mensaje = `${p.jugadorNombre} fue dado de alta.`
   const { ids, tokens } = await getDestinatariosRol('subcomision')
+  const data = { type: 'fichaje', jugadorId: p.jugadorId }
+  await guardarBandeja(ids, titulo, mensaje, data)
   await Promise.allSettled([
-    enviarExpoPush(tokens, titulo, mensaje, { type: 'fichaje', jugadorId: p.jugadorId }),
+    enviarExpoPush(tokens, titulo, mensaje, data),
     guardarNotificacion(titulo, mensaje, ids, 'fichaje', p.jugadorId),
   ])
 }
@@ -189,38 +194,46 @@ async function notificarManual(p: ManualPayload): Promise<void> {
     ? ['coordinador', 'entrenador', 'manager']
     : [p.rolDestinatario]
 
+  const allIds: string[] = []
   const allTokens: string[] = []
   for (const rol of roles) {
-    const { tokens } = await getDestinatariosRol(rol)
+    const { ids, tokens } = await getDestinatariosRol(rol)
+    allIds.push(...ids)
     allTokens.push(...tokens)
   }
 
-  await enviarExpoPush(allTokens, p.titulo, p.mensaje, { type: 'manual' })
+  const data = { type: 'manual' }
+  await guardarBandeja(allIds, p.titulo, p.mensaje, data)
+  await enviarExpoPush(allTokens, p.titulo, p.mensaje, data)
 }
 
 async function notificarNoticiaPublicada(p: NoticiaPayload): Promise<PushResumen> {
   const audiencia = p.audiencia ?? 'todos'
+  let ids: string[]
   let tokens: string[]
 
   if (audiencia === 'cuerpo_tecnico') {
     // Solo staff: coordinador + entrenador + manager
     const roles = ['coordinador', 'entrenador', 'manager']
+    const allIds: string[] = []
     const allTokens: string[] = []
     for (const rol of roles) {
-      const { tokens: t } = await getDestinatariosRol(rol)
+      const { ids: i, tokens: t } = await getDestinatariosRol(rol)
+      allIds.push(...i)
       allTokens.push(...t)
     }
+    ids = allIds
     tokens = allTokens
   } else {
     // todos: cualquier usuario que tenga el rol 'socio' en su array de roles
-    const { tokens: t } = await getDestinatariosSocio()
+    const { ids: i, tokens: t } = await getDestinatariosSocio()
+    ids = i
     tokens = t
   }
 
-  return await enviarExpoPush(tokens, 'Nueva Noticia', p.titulo, {
-    type: 'noticia_publicada',
-    noticiaId: p.noticiaId,
-  })
+  const data = { type: 'noticia_publicada', noticiaId: p.noticiaId }
+  await guardarBandeja(ids, 'Nueva Noticia', p.titulo, data)
+  return await enviarExpoPush(tokens, 'Nueva Noticia', p.titulo, data)
 }
 
 // Si no se libera, la noticia queda como "ya avisada" sin que el aviso haya
@@ -256,19 +269,20 @@ async function notificarCancelacion(p: CancelacionPayload): Promise<void> {
     ? `Cancelado: ${etiqueta} — ${p.divisionNombre}`
     : `${etiqueta} cancelado — ${p.divisionNombre}`
   const mensaje = p.mensaje
-  const tokens  = await getTokensJugadoresDivision(p.divisionId)
-  await enviarExpoPush(tokens, titulo, mensaje, {
-    type:       'cancelacion_entrenamiento',
-    divisionId: p.divisionId,
-  })
+  const { ids, tokens } = await getDestinatariosJugadoresDivision(p.divisionId)
+  const data = { type: 'cancelacion_entrenamiento', divisionId: p.divisionId }
+  await guardarBandeja(ids, titulo, mensaje, data)
+  await enviarExpoPush(tokens, titulo, mensaje, data)
 }
 
 async function notificarAusencias(p: NotifPayload): Promise<void> {
   const titulo  = `Ausencias — ${p.divisionNombre}`
   const mensaje = `${p.jugadorNombre} acumula 4 ausencias consecutivas.`
   const { ids, tokens } = await getDestinatariosCoordinador(p.divisionId)
+  const data = { type: 'ausencias_consecutivas', jugadorId: p.jugadorId }
+  await guardarBandeja(ids, titulo, mensaje, data)
   await Promise.allSettled([
-    enviarExpoPush(tokens, titulo, mensaje, { type: 'ausencias_consecutivas', jugadorId: p.jugadorId }),
+    enviarExpoPush(tokens, titulo, mensaje, data),
     guardarNotificacion(titulo, mensaje, ids, 'asistencia', p.jugadorId),
   ])
 }
@@ -342,7 +356,9 @@ async function getDestinatariosSocio(): Promise<{ ids: string[]; tokens: string[
   return { ids, tokens: await fetchPushTokens(ids) }
 }
 
-async function getTokensJugadoresDivision(divisionId: string): Promise<string[]> {
+async function getDestinatariosJugadoresDivision(
+  divisionId: string,
+): Promise<{ ids: string[]; tokens: string[] }> {
   // Jugadores activos en la división que tienen socio vinculado
   const { data: jugadores } = await supabaseAdmin
     .from('jugadores')
@@ -352,7 +368,7 @@ async function getTokensJugadoresDivision(divisionId: string): Promise<string[]>
     .not('socio_id', 'is', null)
 
   const socioIds = (jugadores ?? []).map(j => j.socio_id as string).filter(Boolean)
-  if (!socioIds.length) return []
+  if (!socioIds.length) return { ids: [], tokens: [] }
 
   // Profile ids de esos socios
   const { data: socios } = await supabaseAdmin
@@ -367,9 +383,9 @@ async function getTokensJugadoresDivision(divisionId: string): Promise<string[]>
     ...(socios ?? []).map(s => s.profile_id as string).filter(Boolean),
     ...tutores,
   ])]
-  if (!profileIds.length) return []
+  if (!profileIds.length) return { ids: [], tokens: [] }
 
-  return await fetchPushTokens(profileIds)
+  return { ids: profileIds, tokens: await fetchPushTokens(profileIds) }
 }
 
 async function getDestinatariosCoordinador(
@@ -472,6 +488,17 @@ async function enviarExpoPush(
 }
 
 // ─── Persistencia en DB ───────────────────────────────────────────────────────
+
+// Bandeja de notificaciones del destinatario (migración 20261209000000): una fila por perfil,
+// tenga o no token. guardarEnBandeja no lanza: si falla, el push sale igual.
+async function guardarBandeja(
+  ids:    string[],
+  titulo: string,
+  cuerpo: string,
+  data:   Record<string, unknown>,
+): Promise<void> {
+  await guardarEnBandeja(supabaseAdmin, entradasParaUsuarios(ids, { titulo, cuerpo, data }))
+}
 
 async function guardarNotificacion(
   titulo:         string,

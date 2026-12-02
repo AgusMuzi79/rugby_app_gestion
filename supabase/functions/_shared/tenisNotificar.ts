@@ -5,6 +5,7 @@ import { supabaseAdmin } from './supabase-admin.ts'
 import { enviarEmail, emailTemplate } from './email.ts'
 import { enviarPush, esTokenExpo, trocear, type PushItem } from './expoPush.ts'
 import { tutoresPorSocio } from './tutores.ts'
+import { guardarEnBandeja } from './bandeja.ts'
 import {
   clavePush,
   configDesdeFila,
@@ -230,6 +231,10 @@ async function pushPorPerfiles(
 ): Promise<Map<string, EstadoPush>> {
   const estados = new Map<string, EstadoPush>()
   if (!envios.length) return estados
+  // Bandeja de notificaciones: cada aviso para cada perfil, tenga o no token. No lanza.
+  await guardarEnBandeja(supabaseAdmin, envios.flatMap(({ aviso: a, perfiles }) =>
+    perfiles.map((usuarioId) => ({ usuarioId, titulo: a.title, cuerpo: a.body, data: a.data }))
+  ))
   const tokens = await tokensPorProfile([...new Set(envios.flatMap((e) => e.perfiles))])
   const items: PushItem[] = []
   for (const { clave, aviso: a, perfiles } of envios) {

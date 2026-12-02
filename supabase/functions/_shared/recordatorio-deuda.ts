@@ -15,6 +15,7 @@
 // mano o le rebotó el débito.
 
 import { enviarPush, esTokenExpo, trocear, type FetchLike, type PushItem } from './expoPush.ts'
+import { guardarEnBandeja } from './bandeja.ts'
 
 // Día del mes en que sale el aviso. NO es el corte del débito: la migración
 // 20261011000000_deuda_debito_antes_del_22.sql usa la fecha de débito del mes + 3 días (respaldo:
@@ -280,6 +281,8 @@ async function tokensPorProfile(db: Db, profileIds: string[]): Promise<Map<strin
   return porProfile
 }
 
+const DATA_RECORDATORIO_DEUDA = { type: 'recordatorio_deuda' }
+
 export type ResumenEnvio = { destinatarios: number; enviados: number; sinToken: number; fallidos: number }
 
 /**
@@ -298,6 +301,14 @@ export async function enviarPushRecordatoriosDeuda(
 ): Promise<ResumenEnvio> {
   const tokens = await tokensPorProfile(db, recordatorios.map((r) => r.profileId))
 
+  // Bandeja de notificaciones: el aviso de cada destinatario, tenga o no token. Va después de leer
+  // los tokens: si esa lectura falla, la corrida queda en 'error' y el reintento no duplica filas.
+  // guardarEnBandeja no lanza.
+  await guardarEnBandeja(db, recordatorios.map((r) => {
+    const { title, body } = textoRecordatorio(r.items)
+    return { usuarioId: r.profileId, titulo: title, cuerpo: body, data: DATA_RECORDATORIO_DEUDA }
+  }), { log: opciones.log })
+
   const items: PushItem[] = []
   let sinToken = 0
   for (const r of recordatorios) {
@@ -305,7 +316,7 @@ export async function enviarPushRecordatoriosDeuda(
     if (propios.length === 0) { sinToken++; continue }
     const { title, body } = textoRecordatorio(r.items)
     for (const to of propios) {
-      items.push({ clave: r.profileId, msg: { to, title, body, sound: 'default', data: { type: 'recordatorio_deuda' } } })
+      items.push({ clave: r.profileId, msg: { to, title, body, sound: 'default', data: DATA_RECORDATORIO_DEUDA } })
     }
   }
 

@@ -33,6 +33,7 @@
 
 import { supabaseAdmin } from '../_shared/supabase-admin.ts'
 import { corsHeaders, jsonOk, jsonError } from '../_shared/cors.ts'
+import { guardarEnBandeja } from '../_shared/bandeja.ts'
 
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send'
 const EXPO_PUSH_CHUNK_SIZE = 100
@@ -122,7 +123,13 @@ Deno.serve(async (req: Request) => {
     return jsonOk({ dry_run: true, ...resumen, muestra_numero_socio: muestra })
   }
 
-  // 5. Enviar y marcar sólo a quienes el push salió bien.
+  // 5. Bandeja de notificaciones: todos los destinatarios, tengan o no token (no lanza).
+  await guardarEnBandeja(supabaseAdmin, destinatarios.map(d => {
+    const m = armarMensaje(d, '')
+    return { usuarioId: d.profileId, titulo: m.title, cuerpo: m.body, data: m.data }
+  }))
+
+  // 6. Enviar y marcar sólo a quienes el push salió bien.
   const messages = conToken.flatMap(d =>
     (tokensPorProfile.get(d.profileId) ?? []).map(to => ({ profileId: d.profileId, msg: armarMensaje(d, to) }))
   )
