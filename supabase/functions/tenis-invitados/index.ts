@@ -678,7 +678,11 @@ type TipoAvisoGestion = 'tenis_invitado_reserva' | 'tenis_comprobante_subido'
 async function avisarGestion(tipo: TipoAvisoGestion, reservaId: string, texto: { title: string; body: string }): Promise<void> {
   try {
     const perfiles = await perfilesSubcomisionTenis()
-    if (!perfiles.length) return
+    if (!perfiles.length) {
+      // Sin subcomisión de tenis activa el aviso no le llega a nadie (admin ya no lo recibe).
+      console.warn(`tenis-invitados: aviso ${tipo} sin destinatarios (no hay subcomisión de tenis activa)`)
+      return
+    }
     const estados = await pushAPerfilesDetalle(perfiles.map((profileId) => ({
       clave: `${reservaId}:${tipo}`,
       profileId,
