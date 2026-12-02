@@ -134,6 +134,15 @@ no Noticias tab. The header is shared by every role.
   fresh read after it (`accionCarga` -> `encadenar`) instead of returning the stale one.
   RED: `npx --yes tsx lib/bandeja.check.ts` exit 1 (`idsSinLeer is not a function`); GREEN:
   30 casos OK. `npx tsc --noEmit` 0 errors; `npm run test:admin` exit 0.
+- 2026-12-01: finding `R3-reintento-serial-en-caida` fixed (route: delegated writer). When a whole
+  chunk fails, `guardarEnBandeja` still retries it row by row, but if the first
+  `REINTENTOS_FILA_MAX` (3) single-row retries all fail it assumes an outage: it stops, counts the
+  rest of that chunk and every remaining chunk as `fallidas`, and logs one line. A 1500-row send
+  against a down database now makes 4 requests instead of 1503. One success among those
+  first rows keeps the full per-row retry (one bad FK row still saves the others). Trade-off:
+  a chunk whose first 3 rows are all bad (e.g. 3 profiles deleted mid-send) is also abandoned.
+  RED: new outage case failed (`actual: 1503`, constant missing); GREEN: bandeja 20, expoPush 17,
+  recordatorio-eventos 14, recordatorio-deuda 28 casos OK.
 
 ## Follow-ups
 - Deep-link each `data.type` to its own screen (today every tap opens `/bandeja`).
@@ -143,7 +152,7 @@ no Noticias tab. The header is shared by every role.
 - 2026-12-01: T4 done (route: inline, mechanical docs). CLAUDE.md subsystem bullet with deploy list,
   `.claude/context/estado-supabase.md` and `estado-expo.md` sections.
   Follow-ups: per-sender coverage (R3-entrypoints-sin-cobertura); per-`data.type` deep links;
-  inbox auto-refresh while open; cap the per-row retry when a whole chunk fails during an outage.
+  inbox auto-refresh while open.
 
 ## Next step
 Review the app + fix slice, then user decides push/PR, migration apply, deploys and OTA.

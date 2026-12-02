@@ -21,6 +21,12 @@ export const TITULO_MAX = 200
 export const CUERPO_MAX = 1000
 export const CLAVE_MAX = 200
 export const BANDEJA_ON_CONFLICT = 'usuario_id,clave'
+/**
+ * Si las primeras filas sueltas de un chunk que falló fallan todas, se asume que la base está
+ * caída: se deja de reintentar ese chunk y no se intentan los que faltan (los que llaman esperan
+ * a guardarEnBandeja antes de mandar el push).
+ */
+export const REINTENTOS_FILA_MAX = 3
 
 export interface EntradaBandeja {
   /** profiles.id del destinatario (= auth.uid()). */
@@ -158,7 +164,8 @@ export async function guardarEnBandeja(
 
   let guardadas = 0
   let fallidas = 0
-  for (const { chunk, conClave } of lotes) {
+  for (let l = 0; l < lotes.length; l++) {
+    const { chunk, conClave } = lotes[l]
     const motivo = await escribir(chunk, conClave)
     if (motivo === null) {
       guardadas += chunk.length
@@ -171,13 +178,23 @@ export async function guardarEnBandeja(
     }
     // Una fila mala (p. ej. un perfil borrado a mitad del envío: FK) hace fallar el pedido entero:
     // se reintenta de a una para guardar las demás.
-    for (const fila of chunk) {
+    // Si las primeras REINTENTOS_FILA_MAX fallan todas, se corta: base caída, no una fila mala.
+    let algunaSalio = false
+    for (let i = 0; i < chunk.length; i++) {
+      const fila = chunk[i]
       const motivoFila = await escribir([fila], conClave)
       if (motivoFila === null) {
         guardadas++
-      } else {
-        fallidas++
-        log('bandeja: no se pudo guardar la fila de', fila.usuario_id, ':', motivoFila)
+        algunaSalio = true
+        continue
+      }
+      fallidas++
+      log('bandeja: no se pudo guardar la fila de', fila.usuario_id, ':', motivoFila)
+      if (!algunaSalio && i + 1 >= REINTENTOS_FILA_MAX) {
+        const restantes = chunk.length - (i + 1) + lotes.slice(l + 1).reduce((n, x) => n + x.chunk.length, 0)
+        fallidas += restantes
+        log(`bandeja: ${REINTENTOS_FILA_MAX} filas seguidas fallaron; se abandonan ${restantes} filas más (base caída?)`)
+        return { guardadas, fallidas }
       }
     }
   }

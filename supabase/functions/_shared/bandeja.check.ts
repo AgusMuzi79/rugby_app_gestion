@@ -8,6 +8,7 @@ import {
   BANDEJA_CHUNK_SIZE,
   CLAVE_MAX,
   CUERPO_MAX,
+  REINTENTOS_FILA_MAX,
   TITULO_MAX,
   entradasParaUsuarios,
   filasBandeja,
@@ -30,7 +31,7 @@ const silencio = () => {}
 // repite un (usuario_id, clave) que ya existe, igual que el índice único.
 // `malas`: usuario_id cuya fila rompe el pedido entero que la contiene (p. ej. FK de un perfil
 // borrado a mitad del envío); `explosivas`: igual pero el cliente lanza en vez de devolver error.
-function dbFalsa(opts: { errorEn?: number; lanzaEn?: number; malas?: string[]; explosivas?: string[] } = {}) {
+function dbFalsa(opts: { errorEn?: number; lanzaEn?: number; malas?: string[]; explosivas?: string[]; caida?: boolean } = {}) {
   const inserts: { tabla: string; filas: FilaBandeja[] }[] = []
   const upserts: { tabla: string; filas: FilaBandeja[]; opciones: unknown }[] = []
   const tabla: FilaBandeja[] = []
@@ -42,7 +43,7 @@ function dbFalsa(opts: { errorEn?: number; lanzaEn?: number; malas?: string[]; e
     if (filas.some((f) => opts.explosivas?.includes(f.usuario_id))) throw new Error('conexión caída')
     registrar()
     const mala = filas.some((f) => opts.malas?.includes(f.usuario_id))
-    const error = opts.errorEn === n || mala ? { message: 'violates foreign key' } : null
+    const error = opts.errorEn === n || mala || opts.caida ? { message: 'violates foreign key' } : null
     if (!error) aplicar()
     return Promise.resolve({ error })
   }
@@ -63,7 +64,7 @@ function dbFalsa(opts: { errorEn?: number; lanzaEn?: number; malas?: string[]; e
       }
     },
   }
-  return { db, inserts, upserts, tabla }
+  return { db, inserts, upserts, tabla, llamadas: () => n }
 }
 
 async function main() {
@@ -180,6 +181,36 @@ async function main() {
     const r = await guardarEnBandeja(db, entradas, { log: silencio })
     assert.deepEqual(r, { guardadas: 3, fallidas: 1 })
     assert.deepEqual(tabla.map((f) => f.usuario_id).sort(), ['u0', 'u1', 'u3'])
+  })
+
+  await caso('guardarEnBandeja: base caída (1500 filas) corta enseguida con pocos pedidos', async () => {
+    const { db, llamadas } = dbFalsa({ caida: true })
+    const logs: unknown[][] = []
+    const entradas = Array.from({ length: 1500 }, (_, i) => ({ usuarioId: `u${i}`, titulo: 'T', cuerpo: 'C' }))
+    const t0 = Date.now()
+    const r = await guardarEnBandeja(db, entradas, { log: (...a) => logs.push(a) })
+    assert.deepEqual(r, { guardadas: 0, fallidas: 1500 })
+    // Primer chunk (1) + REINTENTOS_FILA_MAX filas sueltas (3); el resto no se intenta.
+    assert.equal(llamadas(), 1 + REINTENTOS_FILA_MAX)
+    assert.equal(REINTENTOS_FILA_MAX, 3)
+    assert.ok(Date.now() - t0 < 1000)
+    assert.ok(logs.length <= 1 + REINTENTOS_FILA_MAX + 1, 'pocos logs, uno solo al cortar')
+  })
+
+  await caso('guardarEnBandeja: base caída también corta los chunks con clave (upsert)', async () => {
+    const { db, llamadas } = dbFalsa({ caida: true })
+    const entradas = Array.from({ length: 1200 }, (_, i) => ({ usuarioId: `u${i}`, titulo: 'T', cuerpo: 'C', clave: `k:${i % 2}` }))
+    const r = await guardarEnBandeja(db, entradas, { log: silencio })
+    assert.deepEqual(r, { guardadas: 0, fallidas: 1200 })
+    assert.equal(llamadas(), 1 + REINTENTOS_FILA_MAX)
+  })
+
+  await caso('guardarEnBandeja: si alguna de las primeras filas sueltas sale, sigue con todas', async () => {
+    const { db, tabla } = dbFalsa({ malas: ['u0', 'u1'] })
+    const entradas = Array.from({ length: 6 }, (_, i) => ({ usuarioId: `u${i}`, titulo: 'T', cuerpo: 'C' }))
+    const r = await guardarEnBandeja(db, entradas, { log: silencio })
+    assert.deepEqual(r, { guardadas: 4, fallidas: 2 })
+    assert.equal(tabla.length, 4)
   })
 
   await caso('guardarEnBandeja: un error pasajero del chunk se recupera en el reintento', async () => {
