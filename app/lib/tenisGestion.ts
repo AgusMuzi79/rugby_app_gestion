@@ -560,11 +560,12 @@ export function textoDias(dias: readonly number[]): string {
   return `${d.slice(0, -1).map(nombre).join(', ')} y ${nombre(d[d.length - 1])}`
 }
 
-// Fechas de desde a hasta, inclusive. [] si alguna no es válida o hasta es anterior.
+// Fechas de desde a hasta, inclusive (como mucho MAX_DIAS_BLOQUEO + 1). [] si alguna no es válida o hasta es anterior.
 export function fechasRango(desde: string, hasta: string): string[] {
   if (!esFechaValida(desde) || !esFechaValida(hasta) || hasta < desde) return []
   const out: string[] = []
-  for (let f = desde; f <= hasta; f = sumarDias(f, 1)) out.push(f)
+  // Capped one past the limit: enough for validarRangoBloqueo to flag it, cheap on every keystroke.
+  for (let f = desde; f <= hasta && out.length <= MAX_DIAS_BLOQUEO; f = sumarDias(f, 1)) out.push(f)
   return out
 }
 

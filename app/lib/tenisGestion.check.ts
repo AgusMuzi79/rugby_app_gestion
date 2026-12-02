@@ -292,6 +292,8 @@ caso('bloqueos puntuales en varios días: rango de fechas', () => {
   assert.deepEqual(fechasRango('2026-12-02', '2026-12-01'), [])
   assert.deepEqual(fechasRango('2026-02-30', '2026-03-02'), [])
   assert.equal(fechasRango('2026-12-01', '2027-01-31').length, 62)
+  // A far 'hasta' typed by mistake must not build millions of dates (the summary runs on every keystroke).
+  assert.equal(fechasRango('2026-12-01', '9999-12-31').length, MAX_DIAS_BLOQUEO + 1)
   assert.equal(validarRangoBloqueo('2026-12-01', '2026-12-01'), null)
   assert.equal(validarRangoBloqueo('2026-12-01', '2027-01-31'), null)
   assert.equal(validarRangoBloqueo('2026-12-01', '2027-02-01'), 'Elegí un rango de hasta 62 días.')
