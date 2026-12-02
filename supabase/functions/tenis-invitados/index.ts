@@ -119,7 +119,7 @@ import {
   cargarHorarios,
   cargarInvitados,
   cargarReservas,
-  perfilesGestoresTenis,
+  perfilesSubcomisionTenis,
   pushAPerfilesDetalle,
 } from '../_shared/tenisNotificar.ts'
 
@@ -674,10 +674,10 @@ async function handleRegistrarComprobante(body: Record<string, unknown>): Promis
 
 type TipoAvisoGestion = 'tenis_invitado_reserva' | 'tenis_comprobante_subido'
 
-/** Push a cada perfil de la gestión de tenis. Nunca tira: un error sólo se loguea. */
+/** Push a la subcomisión de tenis (sin admin). Nunca tira: un error sólo se loguea. */
 async function avisarGestion(tipo: TipoAvisoGestion, reservaId: string, texto: { title: string; body: string }): Promise<void> {
   try {
-    const perfiles = await perfilesGestoresTenis()
+    const perfiles = await perfilesSubcomisionTenis()
     if (!perfiles.length) return
     const estados = await pushAPerfilesDetalle(perfiles.map((profileId) => ({
       clave: `${reservaId}:${tipo}`,

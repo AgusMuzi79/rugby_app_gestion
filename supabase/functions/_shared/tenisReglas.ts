@@ -855,6 +855,16 @@ export function esPerfilGestorTenis(p: { rol: unknown; roles: unknown; deporte: 
   return roles.has('admin') || (roles.has('subcomision') && p.deporte === 'tenis')
 }
 
+/**
+ * Subcomisión de tenis activa (la gestora). A diferencia de esPerfilGestorTenis no incluye a admin:
+ * los avisos de reservas y comprobantes de invitados son sólo para ella (pedido de Agus, 2026-12-02).
+ */
+export function esSubcomisionTenis(p: { rol: unknown; roles: unknown; deporte: unknown; activo: unknown }): boolean {
+  if (p.activo === false) return false
+  const roles = new Set([p.rol, ...(Array.isArray(p.roles) ? p.roles : [])])
+  return roles.has('subcomision') && p.deporte === 'tenis'
+}
+
 const DIAS_CORTOS = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom']
 
 type TurnoGestion = { titular_nombre: string | null; cancha: string | null; inicio: Date }
