@@ -6,6 +6,7 @@ import { fonts } from '@/constants/theme'
 import { useTheme } from '@/contexts/ThemeContext'
 import { inicialesNombre, rutaPerfil } from '@/lib/perfilAvatar'
 import { usePerfilAvatar } from '@/lib/perfilAvatarStore'
+import { CampanaBandeja } from './CampanaBandeja'
 
 // Botón de "Mi perfil" arriba a la derecha (auditoría UX, T7): reemplaza la
 // pestaña Perfil en los roles donde todas las pantallas muestran este Header.
@@ -45,6 +46,18 @@ export function AvatarPerfil() {
   )
 }
 
+// Acciones de la derecha del encabezado: campana de la bandeja de
+// notificaciones + avatar de "Mi perfil". Las pantallas con encabezado propio
+// usan esto en vez del avatar solo, así la campana está en todos lados.
+export function AccionesHeader() {
+  return (
+    <View style={styles.acciones}>
+      <CampanaBandeja />
+      <AvatarPerfil />
+    </View>
+  )
+}
+
 export function Header() {
   const { colors: tc } = useTheme()
   return (
@@ -56,10 +69,15 @@ export function Header() {
           resizeMode="contain"
         />
         <View style={styles.textBlock}>
-          <Text style={[styles.clubName, { color: tc.texto }]}>UNCAS RUGBY CLUB</Text>
-          <Text style={[styles.titulo, { color: tc.texto }]}>Uncas Rugby App</Text>
+          {/* Con la campana y el avatar queda menos ancho: en una línea, achicando si hace falta */}
+          <Text style={[styles.clubName, { color: tc.texto }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+            UNCAS RUGBY CLUB
+          </Text>
+          <Text style={[styles.titulo, { color: tc.texto }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+            Uncas Rugby App
+          </Text>
         </View>
-        <AvatarPerfil />
+        <AccionesHeader />
       </View>
       <View style={[styles.divider, { backgroundColor: tc.grisClaro }]} />
     </View>
@@ -83,6 +101,12 @@ const styles = StyleSheet.create({
   },
   textBlock: {
     flex: 1,
+    minWidth: 0,
+  },
+  acciones: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   clubName: {
     fontFamily: fonts.label,

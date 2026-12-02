@@ -22,6 +22,7 @@ import { supabaseAdmin } from '../_shared/supabase-admin.ts'
 import { corsHeaders, jsonOk, jsonError } from '../_shared/cors.ts'
 import { enviarEmail, emailTemplate } from '../_shared/email.ts'
 import { tutorProfileIds } from '../_shared/tutores.ts'
+import { entradasParaUsuarios, guardarEnBandeja } from '../_shared/bandeja.ts'
 
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send'
 const EXPO_PUSH_CHUNK_SIZE = 100
@@ -99,6 +100,12 @@ async function fetchPushTokens(usuarioIds: string[]): Promise<string[]> {
 }
 
 async function enviarPush(profileIds: string[], fechaLabel: string): Promise<{ tokensValidos: number; ok: number }> {
+  const title = 'Débito automático mañana'
+  const body  = `Mañana ${fechaLabel} se debita el pago de tu cuota. Asegurate de tener fondos en la cuenta/tarjeta adherida.`
+  const data  = { type: 'recordatorio_debito' }
+  // Bandeja de notificaciones: todos los destinatarios, tengan o no token. No lanza.
+  await guardarEnBandeja(supabaseAdmin, entradasParaUsuarios(profileIds, { titulo: title, cuerpo: body, data }))
+
   const tokens = (await fetchPushTokens(profileIds))
     .filter(t => t.startsWith('ExponentPushToken[') || t.startsWith('ExpoPushToken['))
   const resumen = { tokensValidos: tokens.length, ok: 0 }
@@ -106,9 +113,9 @@ async function enviarPush(profileIds: string[], fechaLabel: string): Promise<{ t
 
   const messages = tokens.map(to => ({
     to,
-    title: 'Débito automático mañana',
-    body:  `Mañana ${fechaLabel} se debita el pago de tu cuota. Asegurate de tener fondos en la cuenta/tarjeta adherida.`,
-    data:  { type: 'recordatorio_debito' },
+    title,
+    body,
+    data,
     sound: 'default',
   }))
 

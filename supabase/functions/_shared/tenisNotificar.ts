@@ -5,6 +5,7 @@ import { supabaseAdmin } from './supabase-admin.ts'
 import { enviarEmail, emailTemplate } from './email.ts'
 import { enviarPush, esTokenExpo, trocear, type PushItem } from './expoPush.ts'
 import { tutoresPorSocio } from './tutores.ts'
+import { guardarEnBandeja } from './bandeja.ts'
 import {
   clavePush,
   configDesdeFila,
@@ -176,6 +177,8 @@ export interface AvisoPush {
   title: string
   body: string
   data?: Record<string, unknown>
+  /** Clave de la bandeja para avisos que se reintentan (p. ej. `tenis:<id de la outbox>`). */
+  claveBandeja?: string
 }
 
 /**
@@ -196,6 +199,8 @@ export interface AvisoPushPerfil {
   title: string
   body: string
   data?: Record<string, unknown>
+  /** Clave de la bandeja para avisos que se reintentan (p. ej. `tenis:<id de la outbox>`). */
+  claveBandeja?: string
 }
 
 /**
@@ -226,10 +231,19 @@ export async function perfilesGestoresTenis(): Promise<string[]> {
 
 /** Manda cada aviso a los teléfonos de sus perfiles y devuelve el estado por clave. */
 async function pushPorPerfiles(
-  envios: { clave: string; aviso: { title: string; body: string; data?: Record<string, unknown> }; perfiles: string[] }[],
+  envios: {
+    clave: string
+    aviso: { title: string; body: string; data?: Record<string, unknown>; claveBandeja?: string }
+    perfiles: string[]
+  }[],
 ): Promise<Map<string, EstadoPush>> {
   const estados = new Map<string, EstadoPush>()
   if (!envios.length) return estados
+  // Bandeja de notificaciones: cada aviso para cada perfil, tenga o no token. Con claveBandeja
+  // (avisos de la outbox, que se reintentan) no se duplica. No lanza.
+  await guardarEnBandeja(supabaseAdmin, envios.flatMap(({ aviso: a, perfiles }) =>
+    perfiles.map((usuarioId) => ({ usuarioId, titulo: a.title, cuerpo: a.body, data: a.data, clave: a.claveBandeja }))
+  ))
   const tokens = await tokensPorProfile([...new Set(envios.flatMap((e) => e.perfiles))])
   const items: PushItem[] = []
   for (const { clave, aviso: a, perfiles } of envios) {

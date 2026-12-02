@@ -159,6 +159,7 @@ Al cerrar sesión se limpia `tutorStore` y los secretos QR cacheados de los meno
 - **Dev build** (`com.uncas.rugbyapp.dev`): FCM **no está configurado** para este package — el token se registra en `push_tokens` pero las notificaciones nunca llegan. La Edge Function corre OK y entrega los tokens a Expo, pero FCM los descarta porque el package no está en Firebase. **Push solo funciona con el preview build** (`com.uncas.rugbyapp`). Para agregar soporte dev: registrar el package en Firebase Console y regenerar `google-services.json`.
 - `google-services.json` en `app/` excluido de git (`.gitignore`). En EAS Build se pasa como file env var (`GOOGLE_SERVICES_JSON`).
 - En Expo Go SDK 53: detectar con `Constants.appOwnership === 'expo'` y saltear push
+- Bandeja (2026-12-01): `CampanaBandeja` + `AvatarPerfil` = `AccionesHeader` (`components/shared/Header.tsx`), store `lib/bandejaStore.ts` (zustand, throttle 15 s, se resetea al cambiar de cuenta), helpers puros `lib/bandeja.ts` (+ check en `test:admin`), pantalla raíz `app/bandeja.tsx`. El guard raíz redirige toda ruta fuera del grupo del rol: `/bandeja` tiene bypass en `_layout.tsx` (`rutaLibreDelGuard`). Tocar un push abre `/bandeja` (listener + `getLastNotificationResponse()` en arranque en frío, sólo con sesión y después del guard). Falta abrir cada `data.type` en su pantalla.
 
 ## Deep Linking — Flujo completo
 

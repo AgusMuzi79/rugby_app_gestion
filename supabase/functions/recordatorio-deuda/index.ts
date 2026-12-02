@@ -167,6 +167,8 @@ Deno.serve(async (req: Request) => {
     const recordatorios = await construirRecordatoriosDeuda(supabaseAdmin, ahora, resolverTutores)
     const resumen = await enviarPushRecordatoriosDeuda(supabaseAdmin, recordatorios, {
       alIniciarEnvio: () => { envioIniciado = true },
+      // Bandeja de notificaciones: una fila por destinatario y por mes, aunque el mes se reintente.
+      claveBandeja: `deuda:${mes}`,
     })
     console.log(
       `Recordatorios de deuda (push): ${resumen.enviados} enviados, ${resumen.sinToken} sin token, ` +

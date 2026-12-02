@@ -118,6 +118,11 @@ export function planificarRecordatorios(
   return plan
 }
 
+/** `data` del push de un recordatorio (también se guarda en la bandeja de notificaciones). */
+export function dataRecordatorio(r: Recordatorio): Record<string, unknown> {
+  return { type: 'recordatorio_evento', eventoId: r.eventoId, divisionId: r.divisionId }
+}
+
 /**
  * Mensajes de Expo: un mensaje por token, sin repetir un token dentro de la misma sesión (un
  * teléfono compartido por dos profiles recibe uno solo). La clave identifica al destinatario en la
@@ -137,7 +142,7 @@ export function mensajesRecordatorios(plan: Recordatorio[], tokensPorProfile: Ma
           to,
           title: r.title,
           body: r.body,
-          data: { type: 'recordatorio_evento', eventoId: r.eventoId, divisionId: r.divisionId },
+          data: dataRecordatorio(r),
           sound: 'default',
         },
       })

@@ -24,7 +24,9 @@ import { supabaseAdmin } from '../_shared/supabase-admin.ts'
 import { corsHeaders, jsonOk, jsonError } from '../_shared/cors.ts'
 import { tutoresPorSocio } from '../_shared/tutores.ts'
 import { enviarPush, trocear } from '../_shared/expoPush.ts'
+import { guardarEnBandeja } from '../_shared/bandeja.ts'
 import {
+  dataRecordatorio,
   mensajesRecordatorios,
   parsearReclamados,
   planificarRecordatorios,
@@ -89,6 +91,11 @@ Deno.serve(async (req: Request) => {
 
     const socioIds = [...new Set(eventos.flatMap((e) => e.socio_ids))]
     const plan = planificarRecordatorios(eventos, await profilesPorSocio(socioIds))
+    // Bandeja de notificaciones: un recordatorio por profile y sesión, tenga o no token. No lanza.
+    await guardarEnBandeja(
+      supabaseAdmin,
+      plan.map((r) => ({ usuarioId: r.profileId, titulo: r.title, cuerpo: r.body, data: dataRecordatorio(r) })),
+    )
     const tokens = await tokensPorProfile([...new Set(plan.map((r) => r.profileId))])
     const items = mensajesRecordatorios(plan, tokens)
     // Los errores de Expo (tickets rechazados, chunks fallidos) se juntan para el registro.

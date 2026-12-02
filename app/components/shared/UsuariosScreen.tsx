@@ -18,7 +18,7 @@ import { useUsuarios, rolLabel, DEPORTE_SUBCO_OPCIONES } from '@/hooks/useUsuari
 import type { Usuario, RolCreable, DivisionOpcion } from '@/hooks/useUsuarios'
 import { useAuthStore } from '@/stores/authStore'
 import { colors, fonts } from '@/constants/theme'
-import { AvatarPerfil } from '@/components/shared/Header'
+import { AccionesHeader } from '@/components/shared/Header'
 import { ROL_LABELS } from '@/constants/roles'
 import { useBackDelDetalle } from '@/components/shared/useBackDelDetalle'
 import { confirmarDescarte } from '@/components/shared/confirmarDescarte'
@@ -122,7 +122,7 @@ function VistaLista({ hook }: { hook: ReturnType<typeof useUsuarios> }) {
       <View style={[s.header, { paddingTop: insets.top + 16 }]}>
         <View style={s.labelFila}>
           <Text style={s.headerLabel}>{rol ? ROL_LABELS[rol]?.toUpperCase() ?? '' : ''}</Text>
-          <AvatarPerfil />
+          <AccionesHeader />
         </View>
         <Text style={s.headerTitle}>Usuarios</Text>
         <Text style={s.headerSub}>{activos.length} activos · {inactivos.length} inactivos</Text>

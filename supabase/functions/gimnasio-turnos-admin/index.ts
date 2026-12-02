@@ -39,6 +39,7 @@
 
 import { supabaseAdmin } from '../_shared/supabase-admin.ts'
 import { corsHeaders, jsonOk, jsonError } from '../_shared/cors.ts'
+import { guardarEnBandeja, type EntradaBandeja } from '../_shared/bandeja.ts'
 import {
   CUPO_MAX,
   esEntero,
@@ -514,6 +515,32 @@ async function leerTokensPorSocio(socioIds: string[]): Promise<Map<string, strin
   return out
 }
 
+// Bandeja de notificaciones: el mismo aviso de cierre para el perfil de cada socio afectado,
+// tenga o no token. Lee los perfiles aparte (leerTokensPorSocio sólo devuelve socios con token).
+// Nunca lanza: si algo falla se registra y el push sale igual.
+async function guardarCierreEnBandeja(porSocio: Map<string, ReservaAfectada[]>, fecha: string, motivo: string) {
+  try {
+    const socioIds = [...porSocio.keys()]
+    const entradas: EntradaBandeja[] = []
+    for (let i = 0; i < socioIds.length; i += ID_CHUNK_SIZE) {
+      const { data, error } = await supabaseAdmin
+        .from('socios')
+        .select('id, profile_id')
+        .in('id', socioIds.slice(i, i + ID_CHUNK_SIZE))
+      if (error) { console.error('gimnasio-turnos-admin: socios (bandeja):', error.message); continue }
+      for (const s of data ?? []) {
+        const franjas = porSocio.get(s.id as string)
+        if (!s.profile_id || !franjas) continue
+        const m = armarMensajeCierre(fecha, franjas, motivo, '')
+        entradas.push({ usuarioId: s.profile_id as string, titulo: m.title, cuerpo: m.body, data: m.data })
+      }
+    }
+    await guardarEnBandeja(supabaseAdmin, entradas)
+  } catch (e) {
+    console.error('gimnasio-turnos-admin: error guardando la bandeja:', e)
+  }
+}
+
 function unirLista(items: string[]): string {
   if (items.length <= 1) return items[0] ?? ''
   return `${items.slice(0, -1).join(', ')} y ${items[items.length - 1]}`
@@ -554,6 +581,8 @@ async function avisarCierre(
     lista.push(c)
     porSocio.set(c.socio_id, lista)
   }
+
+  await guardarCierreEnBandeja(porSocio, fecha, motivo)
 
   let sinToken = 0
   let fallidos = sinLectura.size

@@ -19,7 +19,7 @@ import {
   DivisionPartido,
 } from '@/hooks/usePartido'
 import { colors, fonts } from '@/constants/theme'
-import { AvatarPerfil } from '@/components/shared/Header'
+import { AccionesHeader } from '@/components/shared/Header'
 import { ErrorCarga } from '@/components/shared/ErrorCarga'
 import { useAnuncioAccesible } from '@/components/shared/useAnuncioAccesible'
 import { leerPedidoPartido, seccionarPartidos, DIAS_ATRAS_PARTIDOS, DIAS_ADELANTE_PARTIDOS } from '@/lib/partidosEntrenador'
@@ -810,7 +810,7 @@ export default function PartidoScreen() {
           <Text style={s.titulo}>{pasoTitulo[paso]}</Text>
           <Text style={s.headerMeta}>{divisionNombre.toUpperCase()}</Text>
         </View>
-        <AvatarPerfil />
+        <AccionesHeader />
       </View>
       {paso === 'equipo' && (
         <SelectorDivision

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Linking, StyleSheet, View } from 'react-native'
-import { Slot, useRouter, useSegments } from 'expo-router'
+import { Linking, Platform, StyleSheet, View } from 'react-native'
+import { Slot, useRouter, useSegments, type Href } from 'expo-router'
+import Constants from 'expo-constants'
 import * as SplashScreen from 'expo-splash-screen'
 import {
   useFonts,
@@ -19,7 +20,8 @@ import NetInfo from '@react-native-community/netinfo'
 import { supabase } from '@/lib/supabase'
 import { esErrorDeRed } from '@/lib/offlineSync'
 import { useAuthStore } from '@/stores/authStore'
-import { destinoGuard, yaEstaEnDestino } from '@/lib/guardRaiz'
+import { destinoGuard, yaEstaEnDestino, type EstadoGuard } from '@/lib/guardRaiz'
+import { esDestinoDeRol, rutaLibreDelGuard, RUTA_BANDEJA } from '@/lib/bandeja'
 import { aplicarPerfilMovil, SIN_ACCESO_MOVIL } from '@/lib/rolMovil'
 import {
   ESPERA_LINK_MS, accionLinkTardio, avisoFallaLink, conTiempoMaximo, parsearLinkAuth, type AvisoLink,
@@ -34,6 +36,10 @@ SplashScreen.preventAutoHideAsync()
 
 // Reintentos del perfil sin red (2 s … 1 min, unos 2 minutos en total).
 const REINTENTOS_PERFIL = 6
+
+// Igual que lib/notifications.ts: expo-notifications no se importa en web ni
+// en Expo Go (no soporta push remoto desde SDK 53).
+const SIN_PUSH = Platform.OS === 'web' || Constants.appOwnership === 'expo'
 
 export default function RootLayout() {
   const [fontsLoaded] = useFonts({
@@ -275,13 +281,11 @@ export default function RootLayout() {
     return () => subscription.unsubscribe()
   }, [])
 
-  // Guard de navegación — espera a que el layout esté montado y auth resuelto.
-  // Sólo redirige si la persona no está ya donde tiene que estar: el refresh
-  // del token (cada hora, o al volver a la app) ya no la saca de lo que estaba
-  // haciendo (lib/guardRaiz.ts).
-  useEffect(() => {
-    if (!mounted || loading) return
-    const destino = destinoGuard({
+  // Estado del guard en el momento de evaluarlo: registroSinSesion se lee de
+  // getState() (ver abajo), así que se arma recién al usarlo. Lo usan el guard
+  // y la apertura de la bandeja al tocar un push.
+  function estadoGuardActual(): EstadoGuard {
+    return {
       haySesion: !!session,
       rol,
       nuevoUsuario: isNuevoUsuario,
@@ -296,12 +300,75 @@ export default function RootLayout() {
       restringido, restringidoLoading,
       terminosPendiente, terminosLoading,
       mailPendiente: mailSinteticoPendiente, mailLoading: mailSinteticoLoading,
-    })
+    }
+  }
+
+  // Guard de navegación — espera a que el layout esté montado y auth resuelto.
+  // Sólo redirige si la persona no está ya donde tiene que estar: el refresh
+  // del token (cada hora, o al volver a la app) ya no la saca de lo que estaba
+  // haciendo (lib/guardRaiz.ts).
+  useEffect(() => {
+    if (!mounted || loading) return
+    const destino = destinoGuard(estadoGuardActual())
     if (!destino || yaEstaEnDestino(destino, segments)) return
+    // La bandeja (/bandeja) está fuera de los grupos de rol: con la sesión
+    // lista no se la saca de ahí (lib/bandeja.ts).
+    if (rutaLibreDelGuard(destino, segments)) return
     router.replace(destino as Parameters<typeof router.replace>[0])
   }, [
     mounted, session?.access_token, rol, loading, isPasswordRecovery, isNuevoUsuario, procesandoLink, avisoLink,
     terminosPendiente, terminosLoading, restringido, restringidoLoading,
+    mailSinteticoPendiente, mailSinteticoLoading, segments[0],
+  ])
+
+  // Tocar un push abre la bandeja. El toque sólo deja la apertura pendiente;
+  // se navega recién cuando la sesión está lista y el guard ya dejó a la
+  // persona en el inicio de su rol (si no, el guard la sacaría de /bandeja o
+  // competiría con su redirect). App cerrada: el push que la abrió se lee con
+  // getLastNotificationResponse() y se limpia para no repetirlo.
+  const [bandejaPendiente, setBandejaPendiente] = useState(false)
+  const respuestasVistas = useRef(new Set<string>())
+
+  useEffect(() => {
+    if (SIN_PUSH) return
+    let quitar: (() => void) | null = null
+    let desmontado = false
+    import('expo-notifications')
+      .then(Notifications => {
+        if (desmontado) return
+        const manejar = (respuesta: { actionIdentifier: string; notification: { request: { identifier: string } } }) => {
+          if (respuesta.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return
+          const id = respuesta.notification.request.identifier
+          if (respuestasVistas.current.has(id)) return
+          respuestasVistas.current.add(id)
+          try { Notifications.clearLastNotificationResponse() } catch (e) { console.warn('[bandeja] limpiar respuesta:', e) }
+          setBandejaPendiente(true)
+        }
+        const ultima = Notifications.getLastNotificationResponse()
+        if (ultima) manejar(ultima)
+        const sub = Notifications.addNotificationResponseReceivedListener(manejar)
+        quitar = () => sub.remove()
+      })
+      .catch(e => console.warn('[bandeja] listener de toque de push:', e))
+    return () => {
+      desmontado = true
+      quitar?.()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!bandejaPendiente || !mounted || loading) return
+    // Sin sesión (o se cerró): el toque no abre nada después del login.
+    if (!session) { setBandejaPendiente(false); return }
+    if (segments[0] === RUTA_BANDEJA.slice(1)) { setBandejaPendiente(false); return }
+    const destino = destinoGuard(estadoGuardActual())
+    // Perfil cargando o paso de auth pendiente (términos, mail, restringido): esperar.
+    if (!esDestinoDeRol(destino) || !destino || !yaEstaEnDestino(destino, segments)) return
+    setBandejaPendiente(false)
+    router.push(RUTA_BANDEJA as Href)
+  }, [
+    bandejaPendiente, mounted, session?.access_token, rol, loading, isPasswordRecovery, isNuevoUsuario,
+    procesandoLink, avisoLink, terminosPendiente, terminosLoading, restringido, restringidoLoading,
     mailSinteticoPendiente, mailSinteticoLoading, segments[0],
   ])
 

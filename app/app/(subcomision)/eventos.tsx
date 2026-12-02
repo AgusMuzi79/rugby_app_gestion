@@ -27,7 +27,7 @@ import {
   type DivisionRef,
 } from '@/hooks/useEventos'
 import { colors, fonts } from '@/constants/theme'
-import { AvatarPerfil } from '@/components/shared/Header'
+import { AccionesHeader } from '@/components/shared/Header'
 import { montoSugeridoDe } from '@/lib/montoSugerido'
 import { DetalleRecaudacion } from '@/components/eventos/DetalleRecaudacion'
 import { formatMonto } from '@/components/eventos/estilo'
@@ -675,7 +675,7 @@ export function EventosPantalla({ modo }: { modo: ModoEventos }) {
           </Text>
           <Text style={s.titulo}>Eventos</Text>
         </View>
-        <AvatarPerfil />
+        <AccionesHeader />
       </View>
       <View style={s.separador} />
 
