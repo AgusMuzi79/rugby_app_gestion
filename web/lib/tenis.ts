@@ -14,6 +14,9 @@ export type TenisConfig = {
   singles_min: number
   dobles_min: number
   anticipacion_dias: number
+  // Guests (non-members) only book turns starting within the next N hours;
+  // members book earlier (migration 20261211000000).
+  anticipacion_invitado_horas: number
   hold_min: number
   comprobante_horas_antes: number
   alias_pago: string
@@ -36,6 +39,7 @@ export const CONFIG_DEFAULT: TenisConfig = {
   singles_min: 60,
   dobles_min: 90,
   anticipacion_dias: 2,
+  anticipacion_invitado_horas: 24,
   hold_min: 15,
   comprobante_horas_antes: 3,
   alias_pago: 'uncas.tenis.macro',
@@ -460,6 +464,7 @@ const MENSAJES: Record<string, string> = {
   comprobante_no_subido: 'No encontramos el archivo subido. Probá de nuevo.',
   comentario_largo: 'El comentario puede tener hasta 280 caracteres.',
   fuera_de_vista: 'Ese día todavía no se puede ver. Elegí otro.',
+  fuera_de_anticipacion_invitado: textoAnticipacionInvitado(CONFIG_DEFAULT.anticipacion_invitado_horas),
 }
 
 export const CODIGOS_TENIS: readonly string[] = Object.keys(MENSAJES)
@@ -468,6 +473,42 @@ export const CODIGOS_TENIS: readonly string[] = Object.keys(MENSAJES)
 // tenis-invitados may forward it as `detalle`.
 function textoTurnoSeguido(nombre: string | null): string {
   return `${nombre || 'Uno de los jugadores'} ya juega en un turno pegado a este. No se pueden jugar dos turnos seguidos.`
+}
+
+// Hours of the guest window; a broken value (not an integer in 1–168) uses the default.
+function horasInvitado(horas: number): number {
+  return Number.isInteger(horas) && horas >= 1 && horas <= 168 ? horas : CONFIG_DEFAULT.anticipacion_invitado_horas
+}
+
+function textoHoras(horas: number): string {
+  const n = horasInvitado(horas)
+  return `${n} ${n === 1 ? 'hora' : 'horas'}`
+}
+
+// fuera_de_anticipacion_invitado, with the configured hours (same copy as tenis-invitados).
+export function textoAnticipacionInvitado(horas: number): string {
+  return `Los no socios pueden reservar hasta ${textoHoras(horas)} antes del turno. Los socios tienen prioridad.`
+}
+
+// Note on a day (or the part of it) a guest can see but not book yet.
+export function notaVentanaInvitado(horas: number): string {
+  return `Como no socio podés reservar turnos de las próximas ${textoHoras(horas)}. Los socios reservan con más anticipación.`
+}
+
+// Where the guest window cuts a day: 'fuera' = it opens after the limit (only
+// to look at), 'parcial' = it closes after the limit (later turns are not
+// offered), null = no cut or no opening hours. Booking days (anticipacion_dias)
+// are checked apart (esDiaReservable).
+export function avisoDiaInvitado(
+  fecha: string,
+  horario: HorarioDia | null | undefined,
+  ahoraMs: number,
+  horas: number,
+): 'fuera' | 'parcial' | null {
+  if (!horario) return null
+  const limite = ahoraMs + horasInvitado(horas) * 3_600_000
+  if (Date.parse(inicioIso(fecha, horario.desde)) > limite) return 'fuera'
+  return Date.parse(inicioIso(fecha, horario.hasta)) > limite ? 'parcial' : null
 }
 
 export function mensajeTenis(codigo: string | undefined | null): string {
@@ -480,8 +521,11 @@ export function mensajeTenis(codigo: string | undefined | null): string {
 
 // tenis-invitados answers business errors as 200 { ok:false, codigo, motivo }
 // (motivo = the function's Spanish copy) and real errors as { error }.
-export function mensajeRespuesta(r: { ok?: unknown; codigo?: unknown; motivo?: unknown; error?: unknown; detalle?: unknown }): { codigo?: string; mensaje: string } {
+export function mensajeRespuesta(r: { ok?: unknown; codigo?: unknown; motivo?: unknown; error?: unknown; detalle?: unknown; horas?: unknown }): { codigo?: string; mensaje: string } {
   const codigo = typeof r.codigo === 'string' ? r.codigo : undefined
+  if (codigo === 'fuera_de_anticipacion_invitado') {
+    return { codigo, mensaje: textoAnticipacionInvitado(typeof r.horas === 'number' ? r.horas : Number.NaN) }
+  }
   if (codigo === 'turno_seguido') {
     return { codigo, mensaje: textoTurnoSeguido(typeof r.detalle === 'string' ? r.detalle.trim() || null : null) }
   }
@@ -821,7 +865,8 @@ export function textoDisponibles(libres: number): string {
   return libres === 1 ? '1 disponible' : `${libres} disponibles`
 }
 
-export type SlotSemana = { hora: string; libres: number; total: number }
+// reservable = false: the slot is after the guest window (seen, not offered).
+export type SlotSemana = { hora: string; libres: number; total: number; reservable: boolean }
 export type DiaSemana = { fecha: string; reservable: boolean; abierto: boolean; slots: SlotSemana[] }
 
 function num(v: unknown): number {
@@ -829,7 +874,7 @@ function num(v: unknown): number {
   return typeof n === 'number' && Number.isFinite(n) ? n : 0
 }
 
-// `semana.dias` → [{fecha, reservable, abierto, slots:[{hora, libres, total}]}].
+// `semana.dias` → [{fecha, reservable, abierto, slots:[{hora, libres, total, reservable}]}].
 export function parsearSemana(raw: unknown): DiaSemana[] {
   if (!Array.isArray(raw)) return []
   return raw.flatMap((d): DiaSemana[] => {
@@ -840,7 +885,7 @@ export function parsearSemana(raw: unknown): DiaSemana[] {
       if (!s || typeof s !== 'object') return []
       const x = s as Record<string, unknown>
       if (typeof x.hora !== 'string' || !/^\d{2}:\d{2}/.test(x.hora)) return []
-      return [{ hora: x.hora.slice(0, 5), libres: num(x.libres), total: num(x.total) }]
+      return [{ hora: x.hora.slice(0, 5), libres: num(x.libres), total: num(x.total), reservable: x.reservable !== false }]
     }) : []
     const h = o.horario && typeof o.horario === 'object' ? o.horario as Record<string, unknown> : null
     return [{ fecha: o.fecha, reservable: o.reservable === true, abierto: h?.abierto !== false, slots }]

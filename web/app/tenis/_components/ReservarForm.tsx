@@ -2,10 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  COMENTARIO_MAX, CONFIG_DEFAULT, TIPOS_BLOQUE_DEFECTO, configDesde, diaCorto, diasDeVista, diasVista, duracionTexto,
+  COMENTARIO_MAX, CONFIG_DEFAULT, TIPOS_BLOQUE_DEFECTO, avisoDiaInvitado, configDesde, diaCorto, diasDeVista, diasVista, duracionTexto,
   esDiaReservable, faltaParaReservar, fechaLarga, formatearFecha, formatearFechaHora, formatearPrecio, horarioDesde,
   horariosDisponibles, hoyArgentina, iniciosPorCelda, jugadoresPayload, jugadoresRequeridos, jugadorVacio, normalizarDni,
-  parsearItems, parsearTiposBloque, reservasPorCancha, resumenPrecios, validarComentario, validarJugadores,
+  notaVentanaInvitado, parsearItems, parsearTiposBloque, reservasPorCancha, resumenPrecios, validarComentario, validarJugadores,
   validarTitular,
   type Cancha, type JugadorForm, type Libre, type Modalidad, type PasoFaltante, type TenisConfig, type Titular,
 } from '@/lib/tenis'
@@ -266,7 +266,8 @@ export default function ReservarForm() {
     }
     setErrorEnvio(r.error)
     // The grid changed since it was loaded: reload the free starts.
-    if (r.codigo === 'turno_ocupado' || r.codigo === 'bloqueado' || r.codigo === 'hueco_invalido' || r.codigo === 'plazo_invitado') {
+    if (r.codigo === 'turno_ocupado' || r.codigo === 'bloqueado' || r.codigo === 'hueco_invalido' || r.codigo === 'plazo_invitado'
+        || r.codigo === 'fuera_de_anticipacion_invitado') {
       void cargar(fecha)
     }
     // A DNI that is not a member: switch that player to "No socio" so the name fields show up.
@@ -331,6 +332,10 @@ export default function ReservarForm() {
   ].filter(Boolean).join(' · ')
   const listoParaReservar = !falta
   const sinTurnos = disp.estado === 'ok' && reservable && horarioDia !== null && horarios.length === 0
+  // Members first: guests only book turns starting within the next N hours.
+  // Later days, or the later part of today/tomorrow, are seen but not offered.
+  const ventana = disp.estado === 'ok' ? avisoDiaInvitado(fecha, horarioDia, ahoraMs, config.anticipacion_invitado_horas) : null
+  const notaVentana = notaVentanaInvitado(config.anticipacion_invitado_horas)
 
   return (
     <form onSubmit={enviar} noValidate aria-busy={enviando}>
@@ -373,7 +378,7 @@ export default function ReservarForm() {
             <>
               <p className="font-lora text-sm text-texto-2 mb-4 max-w-[65ch]">
                 Cuántas canchas quedan libres para {modalidad === 'singles' ? 'un singles' : 'un dobles'} en cada horario.
-                Tocá uno para ver el día.
+                Tocá uno para ver el día. {notaVentana}
               </p>
               <Semana dias={dias} modalidad={modalidad} ahoraMs={ahoraMs} onElegirDia={elegirDiaSemana} />
             </>
@@ -411,10 +416,12 @@ export default function ReservarForm() {
                     {horarioDia === null
                       ? 'Probá con otro día.'
                       : !reservable
-                        ? `Este día se puede mirar pero todavía no reservar. Se puede reservar hasta ${anticipacion} ${anticipacion === 1 ? 'día' : 'días'} antes.`
+                        ? ventana === 'fuera' || esDiaReservable(fecha, hoy, anticipacion)
+                          ? `Este día se puede mirar pero todavía no reservar. ${notaVentana}`
+                          : `Este día se puede mirar pero todavía no reservar. Se puede reservar hasta ${anticipacion} ${anticipacion === 1 ? 'día' : 'días'} antes.`
                         : sinTurnos
-                          ? `No quedan turnos de ${NOMBRE_MODALIDAD[modalidad].toLowerCase()} para reservar este día. Probá con otro día o con ${modalidad === 'singles' ? 'dobles' : 'singles'}.`
-                          : `Tocá un horario libre para reservar. Ves la hora reservada: el turno arranca ${config.margen_inicio_min} minutos después (barrido de cancha).`}
+                          ? `No quedan turnos de ${NOMBRE_MODALIDAD[modalidad].toLowerCase()} para reservar este día. Probá con otro día o con ${modalidad === 'singles' ? 'dobles' : 'singles'}.${ventana === 'parcial' ? ` ${notaVentana}` : ''}`
+                          : `Tocá un horario libre para reservar. Ves la hora reservada: el turno arranca ${config.margen_inicio_min} minutos después (barrido de cancha).${ventana === 'parcial' ? ` ${notaVentana}` : ''}`}
                   </p>
                   <GrillaCanchas
                     fecha={fecha}

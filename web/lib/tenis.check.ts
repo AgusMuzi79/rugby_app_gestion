@@ -20,6 +20,7 @@ import {
   textoDisponibles, textoItem, vecinosDia,
 } from './tenis'
 import { linkWhatsapp, mensajeWhatsappComprobante, normalizarWhatsapp } from './tenis'
+import { avisoDiaInvitado, notaVentanaInvitado, textoAnticipacionInvitado } from './tenis'
 
 let casos = 0
 function caso(nombre: string, fn: () => void) {
@@ -263,7 +264,7 @@ const CODIGOS_WEB = [
   'plazo_invitado', 'estado_invalido', 'token_invalido', 'hold_vencido', 'reserva_cancelada',
   'comprobante_vencido', 'path_invalido', 'hueco_invalido',
   'limitado', 'jugador_sin_nombre', 'comprobante_invalido', 'comprobante_no_subido', 'comentario_largo',
-  'turno_seguido',
+  'turno_seguido', 'fuera_de_anticipacion_invitado',
 ]
 
 caso('back-to-back turn: the name in detalle when the function sends it, generic otherwise', () => {
@@ -456,11 +457,15 @@ caso('week: heat level, copy, parse and pages', () => {
   assert.equal(textoDisponibles(5), '5 disponibles')
   assert.deepEqual(parsearSemana([
     { fecha: '2026-12-01', reservable: true, horario: { desde: '08:00', hasta: '22:00', abierto: true },
-      slots: [{ hora: '08:00:00', libres: '3', total: 8 }, { hora: 'x' }] },
+      slots: [{ hora: '08:00:00', libres: '3', total: 8 }, { hora: '20:00', libres: 2, total: 8, reservable: false }, { hora: 'x' }] },
     { fecha: '2026-12-07', reservable: false, horario: { abierto: false }, slots: [] },
     { fecha: 'mal' },
   ]), [
-    { fecha: '2026-12-01', reservable: true, abierto: true, slots: [{ hora: '08:00', libres: 3, total: 8 }] },
+    { fecha: '2026-12-01', reservable: true, abierto: true, slots: [
+      // Without `reservable` (older function) a slot is bookable as before.
+      { hora: '08:00', libres: 3, total: 8, reservable: true },
+      { hora: '20:00', libres: 2, total: 8, reservable: false },
+    ] },
     { fecha: '2026-12-07', reservable: false, abierto: false, slots: [] },
   ])
   assert.deepEqual(parsearSemana(null), [])
@@ -500,6 +505,39 @@ caso('WhatsApp receipt message and wa.me link (no number = no link)', () => {
     'https://wa.me/5492494123456?text=Hola%2C%20soy%20Juan%20%26%20co%3F')
   assert.equal(linkWhatsapp(null, 'x'), null)
   assert.equal(linkWhatsapp('123', 'x'), null)
+})
+
+caso('guests: only turns starting within the next anticipacion_invitado_horas (members first)', () => {
+  assert.equal(CONFIG_DEFAULT.anticipacion_invitado_horas, 24)
+  assert.equal(configDesde({ anticipacion_invitado_horas: 48 }).anticipacion_invitado_horas, 48)
+  assert.equal(configDesde({}).anticipacion_invitado_horas, 24)
+  assert.equal(textoAnticipacionInvitado(24),
+    'Los no socios pueden reservar hasta 24 horas antes del turno. Los socios tienen prioridad.')
+  assert.equal(textoAnticipacionInvitado(1),
+    'Los no socios pueden reservar hasta 1 hora antes del turno. Los socios tienen prioridad.')
+  assert.equal(textoAnticipacionInvitado(0), textoAnticipacionInvitado(24))
+  assert.equal(notaVentanaInvitado(24),
+    'Como no socio podés reservar turnos de las próximas 24 horas. Los socios reservan con más anticipación.')
+  assert.equal(notaVentanaInvitado(Number.NaN), notaVentanaInvitado(24))
+  assert.equal(mensajeTenis('fuera_de_anticipacion_invitado'), textoAnticipacionInvitado(24))
+  assert.equal(mensajeRespuesta({ ok: false, codigo: 'fuera_de_anticipacion_invitado', horas: 48, motivo: 'x' }).mensaje,
+    textoAnticipacionInvitado(48))
+  assert.equal(mensajeRespuesta({ ok: false, codigo: 'fuera_de_anticipacion_invitado' }).mensaje, textoAnticipacionInvitado(24))
+  const r = resultadoInvitados(200, JSON.stringify({ ok: false, codigo: 'fuera_de_anticipacion_invitado', motivo: 'x', horas: 12 }))
+  assert.equal(r.ok, false)
+  if (!r.ok) assert.deepEqual([r.codigo, r.error], ['fuera_de_anticipacion_invitado', textoAnticipacionInvitado(12)])
+
+  // Day note: 'fuera' = nothing bookable yet, 'parcial' = later turns of the day are not offered.
+  const ahora = Date.parse('2026-12-01T10:00:00-03:00')
+  const horario = { desde: '08:00', hasta: '22:00' }
+  assert.equal(avisoDiaInvitado('2026-12-01', horario, ahora, 24), null)
+  assert.equal(avisoDiaInvitado('2026-12-02', horario, ahora, 24), 'parcial')
+  assert.equal(avisoDiaInvitado('2026-12-02', { desde: '08:00', hasta: '10:00' }, ahora, 24), null)
+  assert.equal(avisoDiaInvitado('2026-12-02', { desde: '10:30', hasta: '22:00' }, ahora, 24), 'fuera')
+  assert.equal(avisoDiaInvitado('2026-12-03', horario, ahora, 24), 'fuera')
+  assert.equal(avisoDiaInvitado('2026-12-03', horario, ahora, 48), 'parcial')
+  assert.equal(avisoDiaInvitado('2026-12-03', null, ahora, 24), null)
+  assert.equal(avisoDiaInvitado('2026-12-03', undefined, ahora, 24), null)
 })
 
 console.log(`\n${casos} casos ok`)

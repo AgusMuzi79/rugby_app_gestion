@@ -12,7 +12,8 @@ import { tenisInvitados } from './api'
 // a turn of the chosen match type, in heat colors (green many, amber, orange
 // few, maroon full). Three days per screen on a phone, more on wider screens;
 // a cell opens that day in the grid. Counts come from the function with the
-// guest rules (`semana`), the same ones booking applies.
+// guest rules (`semana`), the same ones booking applies. Slots after the guest
+// window (members book earlier) show their count dimmed: seen, not bookable.
 
 const HORA_W = '2.75rem'
 
@@ -142,13 +143,14 @@ export default function Semana({ dias, modalidad, ahoraMs, onElegirDia }: {
                 const pasada = Date.parse(inicioIso(d.fecha, h)) <= ahoraMs
                 const calor = CALOR_TENIS[nivelCalor(s.libres, s.total)]
                 const txt = textoDisponibles(s.libres)
+                const soloVer = !pasada && !s.reservable
                 return (
                   <button
                     key={h}
                     type="button"
                     onClick={() => onElegirDia(d.fecha)}
-                    aria-label={`${diaCorto(d.fecha)}, ${h}, ${txt}. Ver el día`}
-                    className={`w-full h-[calc(2.5rem-2px)] mb-0.5 rounded px-0.5 font-lora text-[11px] sm:text-xs font-semibold leading-tight tabular-nums hover:brightness-110 transition-[filter] ${pasada ? 'opacity-40' : ''}`}
+                    aria-label={`${diaCorto(d.fecha)}, ${h}, ${txt}${soloVer ? ', todavía no se puede reservar' : ''}. Ver el día`}
+                    className={`w-full h-[calc(2.5rem-2px)] mb-0.5 rounded px-0.5 font-lora text-[11px] sm:text-xs font-semibold leading-tight tabular-nums hover:brightness-110 transition-[filter] ${pasada ? 'opacity-40' : soloVer ? 'opacity-60' : ''}`}
                     style={{ background: calor.fondo, color: calor.texto }}
                   >
                     {txt}

@@ -16,7 +16,7 @@ import { TiposBloque } from './TiposBloque'
 
 type CampoNumero = { [K in keyof TenisConfig]: TenisConfig[K] extends number ? K : never }[keyof TenisConfig]
 
-type Campo = { k: CampoNumero; label: string; pesos?: boolean; ayuda?: string; max?: number }
+type Campo = { k: CampoNumero; label: string; pesos?: boolean; ayuda?: string; min?: number; max?: number }
 
 const SECCIONES: { titulo: string; campos: Campo[] }[] = [
   {
@@ -57,6 +57,11 @@ const SECCIONES: { titulo: string; campos: Campo[] }[] = [
     campos: [
       { k: 'hold_min', label: 'Minutos para confirmar por mail' },
       { k: 'comprobante_horas_antes', label: 'Subir comprobante hasta (horas antes)' },
+      // Los socios tienen prioridad: un no socio sólo toma turnos de las próximas N horas.
+      {
+        k: 'anticipacion_invitado_horas', label: 'No socios: reservar hasta (horas antes)',
+        ayuda: 'Los socios reservan con los días de anticipación. De 1 a 168 horas.', min: 1, max: 168,
+      },
     ],
   },
 ]
@@ -93,7 +98,7 @@ export function ReglasPrecios({ config, onGuardado }: { config: TenisConfig; onG
     const nuevo: TenisConfig = { ...form }
     for (const sec of SECCIONES) for (const c of sec.campos) {
       const n = Number(valor(c.k))
-      if (!Number.isInteger(n) || n < 0 || (c.max !== undefined && n > c.max)) { setError(`Revisá "${c.label}".`); return }
+      if (!Number.isInteger(n) || n < (c.min ?? 0) || (c.max !== undefined && n > c.max)) { setError(`Revisá "${c.label}".`); return }
       nuevo[c.k] = n
     }
     // "9:00" or "9" are accepted and saved as "09:00".
