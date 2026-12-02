@@ -39,7 +39,7 @@ no Noticias tab. The header is shared by every role.
 - [x] T1 DB + shared helper: migration (table, RLS select own, RPC
   `marcar_bandeja_leida`, `purgar_bandeja`), `_shared/bandeja.ts` + check.
   Route: delegated (writer trigger, new multi-file backend unit).
-- [ ] T2 Wire every push sender to the inbox (9 senders, recipient ids kept).
+- [x] T2 Wire every push sender to the inbox (9 senders, recipient ids kept).
   Route: delegated (writer trigger: 9+ non-trivial files).
 - [ ] T3 App: bell, badge, inbox screen, push-tap opens inbox.
   Route: delegated (writer trigger: 4+ files).
@@ -64,6 +64,21 @@ no Noticias tab. The header is shared by every role.
   `_shared/bandeja.ts` + `bandeja.check.ts`. RED: check failed with `Cannot find module
   './bandeja.ts'`; GREEN: `npx --yes tsx supabase/functions/_shared/bandeja.check.ts` -> 10 casos OK.
   `SupabaseClient` type-checked against the structural `DbBandeja` with `tsc --strict` (app/).
+  Commit `1c74e67`.
+- 2026-12-01: T2 done (route: delegated writer). All 9 senders write the inbox before the push,
+  for every recipient profile (with or without token): `notifications` (6 types; cancellation
+  recipients now return profile ids), `recordatorio-debito`, `aviso-inactividad-gimnasio`,
+  `gimnasio-turnos-admin` (extra socios->profile read), `gimnasio-turnos-fijos`,
+  `recordatorio-eventos` (`dataRecordatorio()` shared), `_shared/recordatorio-deuda.ts`,
+  `_shared/tenisNotificar.ts` (covers tenis-cron/gestion/invitados), `socios-pagos`
+  (tipo `cobro_fallido`). RED: new deuda check case failed (`actual: []`); GREEN: checks
+  bandeja 10, expoPush 17, recordatorio-eventos 14, recordatorio-deuda 28 casos OK. Deno not
+  installed: entrypoints type-checked with `tsc --strict` + Deno shim; only pre-existing errors
+  (casts in notifications/socios-pagos, `EdgeRuntime`). Commit `61a6a53`.
+  Known duplicates: retries of a failed send re-insert inbox rows (noticia re-publish after a
+  total push failure, deuda month retry after 'error', tenis 'error' retries) and
+  `aviso-inactividad-gimnasio` re-adds a weekly row for recipients without token (they are
+  never marked as notified).
 
 ## Next step
-T2.
+T3.
