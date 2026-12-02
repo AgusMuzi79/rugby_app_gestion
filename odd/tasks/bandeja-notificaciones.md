@@ -158,5 +158,11 @@ no Noticias tab. The header is shared by every role.
   `R3-clave-noticia-sin-id` not reachable (handler returns 400 without `noticiaId`, notifications/index.ts:113);
   follow-ups: tests for the store's async wiring (`bandejaStore.ts`) and the push-tap flow in `_layout.tsx`.
 
+- 2026-12-01: migration renumbered to `20261210000000` (PR #106 took `20261209000000`); main merged into
+  the branch (no rebase). Migration applied to production; 11 functions deployed keeping their
+  verify_jwt (notifications v25, recordatorio-debito v6, recordatorio-deuda v3, recordatorio-eventos v4,
+  aviso-inactividad-gimnasio v4, gimnasio-turnos-admin v5, gimnasio-turnos-fijos v3, tenis-cron v5,
+  tenis-gestion v9, tenis-invitados v6, socios-pagos v16). Pending: merge PR #107, OTA from main, phone test.
+
 ## Next step
-Review the app + fix slice, then user decides push/PR, migration apply, deploys and OTA.
+User merges PR #107, then OTA from main and phone test.
