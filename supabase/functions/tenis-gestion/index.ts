@@ -16,6 +16,12 @@
 //                          tenis_bloqueo_puntual_editar (migración 20261203000000, edita ese bloque
 //                          puntual). Las dos cancelan las reservas que pisa el bloque y avisan: push a
 //                          los socios jugadores (y sus tutores), mail a los invitados. Sólo gestor.
+//   bloqueos-puntuales   — { canchas?: uuid[] | null (null = todas), desde, hasta (YYYY-MM-DD, inclusive,
+//                          hasta 62 días), hora_desde, hora_hasta (HH:MM), tipo, titulo }. RPC
+//                          tenis_bloqueos_puntuales_crear (migración 20261209000000): crea un bloque por
+//                          fecha × cancha y cancela las reservas que pisan, todo en una transacción. Los
+//                          mismos avisos que bloqueo-puntual, una vez por reserva cancelada.
+//                          => { creados, bloques, reservas_canceladas, avisos }. Sólo gestor.
 //   ver-comprobante      — { reserva_id } URL firmada de lectura del comprobante, 5 minutos.
 //                          Gestor o canchero.
 //   cancelar             — { reserva_id, motivo? }. RPC tenis_cancelar con el JWT del usuario (la base
@@ -58,6 +64,8 @@ import {
   htmlNovedad,
   motivoTenis,
   parsearBloqueoPuntual,
+  parsearBloqueosCreados,
+  parsearBloqueosPuntuales,
   parsearCancelarUna,
   parsearCancelarVarias,
   parsearIdsReserva,
@@ -80,7 +88,7 @@ import {
 } from '../_shared/tenisNotificar.ts'
 
 // Acciones que sólo puede hacer la gestora; el resto, gestora o canchero.
-const SOLO_GESTOR = new Set(['bloqueo-puntual', 'cancelar-varias', 'publicar-novedad', 'comprobante-whatsapp'])
+const SOLO_GESTOR = new Set(['bloqueo-puntual', 'bloqueos-puntuales', 'cancelar-varias', 'publicar-novedad', 'comprobante-whatsapp'])
 const URL_FIRMADA_SEG = 300
 
 type Permiso = { gestor: boolean; canchero: boolean }
@@ -148,6 +156,7 @@ Deno.serve(async (req: Request) => {
       case 'resolver-comprobante': return await handleResolver(jwt, body)
       case 'comprobante-whatsapp': return await handleComprobanteWhatsapp(jwt, body)
       case 'bloqueo-puntual':      return await handleBloqueo(jwt, body)
+      case 'bloqueos-puntuales':   return await handleBloqueos(jwt, body)
       case 'ver-comprobante':      return await handleVerComprobante(body)
       case 'cancelar':             return await handleCancelar(jwt, body)
       case 'cancelar-varias':      return await handleCancelarVarias(jwt, body)
@@ -279,6 +288,37 @@ async function handleBloqueo(jwt: string, body: Record<string, unknown>): Promis
     console.error('tenis-gestion: avisos del bloqueo:', e instanceof Error ? e.message : String(e))
   }
   return jsonOk({ ok: true, bloque_id: r.bloque_id ?? null, reservas_canceladas: canceladas, avisos })
+}
+
+// ─── bloqueos-puntuales ───────────────────────────────────────────────────────
+
+async function handleBloqueos(jwt: string, body: Record<string, unknown>): Promise<Response> {
+  const b = parsearBloqueosPuntuales(body)
+  if (!b) return rechazo('parametros')
+
+  // Todo o nada: la RPC crea los bloques y cancela las reservas que pisan en una transacción.
+  const { data, error } = await clienteUsuario(jwt).rpc('tenis_bloqueos_puntuales_crear', {
+    p: {
+      canchas: b.canchas,
+      desde: b.desde,
+      hasta: b.hasta,
+      hora_desde: b.horaDesde,
+      hora_hasta: b.horaHasta,
+      tipo: b.tipo,
+      titulo: b.titulo,
+    },
+  })
+  if (error) return errorRpc('tenis_bloqueos_puntuales_crear', error)
+  const r = parsearBloqueosCreados(data)
+
+  // Los avisos no frenan la respuesta: los bloques ya quedaron guardados. Una vez por reserva.
+  let avisos = { push: 0, emails: 0 }
+  try {
+    avisos = await avisarCancelacion(r.canceladas, b.titulo, 'bloqueo')
+  } catch (e) {
+    console.error('tenis-gestion: avisos de bloqueos-puntuales:', e instanceof Error ? e.message : String(e))
+  }
+  return jsonOk({ ok: true, creados: r.creados, bloques: r.bloques, reservas_canceladas: r.canceladas, avisos })
 }
 
 /** Push a los socios jugadores (y sus tutores) y mail a los invitados de cada reserva cancelada. */

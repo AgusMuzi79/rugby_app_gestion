@@ -467,6 +467,7 @@ const MOTIVOS: Record<string, string> = {
   tipo_sistema: 'Los tipos fijos no se pueden cambiar ni borrar.',
   tipo_en_uso: 'Hay bloques con ese tipo: desactivalo en vez de borrarlo.',
   fuera_de_vista: 'Ese día todavía no se puede ver.',
+  rango_invalido: 'Revisá las fechas: "hasta" no puede ser antes que "desde" y el rango es de hasta 62 días.',
   hueco_invalido: 'Ese horario dejaría un hueco de menos de una hora en la cancha. Elegí uno pegado a otro turno o con al menos una hora libre.',
   // Sólo Edge Functions.
   limitado: 'Hiciste muchos pedidos seguidos. Probá de nuevo en un rato.',
@@ -987,6 +988,62 @@ export function parsearBloqueoPuntual(body: Record<string, unknown>): BloqueoPun
   const titulo = typeof body.titulo === 'string' ? body.titulo.trim().slice(0, 80) : ''
   if (!titulo) return null
   return { id, canchaId, desde, hasta, tipo, titulo }
+}
+
+// ─── Bloqueos puntuales en varios días (tenis-gestion bloqueos-puntuales) ─────
+// RPC tenis_bloqueos_puntuales_crear (migración 20261209000000): rango de fechas × canchas, todo
+// o nada. El tope de 62 días y "hasta antes que desde" los decide la base (rango_invalido).
+
+export const BLOQUEOS_CANCHAS_MAX = 50
+// Hora de la grilla: HH:MM, o 24:00 (hasta medianoche).
+const HORA_BLOQUE_RE = /^(([01]\d|2[0-3]):[0-5]\d|24:00)$/
+
+export interface BloqueosPuntualesBody {
+  /** null = todas las canchas (una fila por día). */
+  canchas: string[] | null
+  desde: string
+  hasta: string
+  horaDesde: string
+  horaHasta: string
+  tipo: string
+  titulo: string
+}
+
+/**
+ * Body de bloqueos-puntuales: { canchas?: uuid[] | null, desde, hasta (YYYY-MM-DD), hora_desde,
+ * hora_hasta (HH:MM), tipo, titulo }. Canchas sin repetir (1..BLOQUEOS_CANCHAS_MAX). null = inválido.
+ */
+export function parsearBloqueosPuntuales(body: Record<string, unknown>): BloqueosPuntualesBody | null {
+  let canchas: string[] | null = null
+  if (body.canchas !== undefined && body.canchas !== null) {
+    if (!Array.isArray(body.canchas) || body.canchas.length === 0) return null
+    if (!body.canchas.every((id) => typeof id === 'string' && UUID_RE.test(id))) return null
+    canchas = [...new Set(body.canchas as string[])]
+    if (canchas.length > BLOQUEOS_CANCHAS_MAX) return null
+  }
+  if (!fechaValida(body.desde) || !fechaValida(body.hasta)) return null
+  const horaDesde = body.hora_desde
+  const horaHasta = body.hora_hasta
+  if (typeof horaDesde !== 'string' || !HORA_BLOQUE_RE.test(horaDesde)) return null
+  if (typeof horaHasta !== 'string' || !HORA_BLOQUE_RE.test(horaHasta)) return null
+  const tipo = typeof body.tipo === 'string' && TIPO_BLOQUE_RE.test(body.tipo) ? body.tipo : null
+  if (!tipo) return null
+  const titulo = typeof body.titulo === 'string' ? body.titulo.trim().slice(0, 80) : ''
+  if (!titulo) return null
+  return { canchas, desde: body.desde, hasta: body.hasta, horaDesde, horaHasta, tipo, titulo }
+}
+
+/**
+ * Respuesta de tenis_bloqueos_puntuales_crear: { creados, bloques:[ids], reservas_canceladas:[ids],
+ * reservas:[tenis_aviso] }. Tolerante: descarta lo que no es uuid y no repite canceladas; sin
+ * `creados`, cuenta los bloques.
+ */
+export function parsearBloqueosCreados(json: unknown): { creados: number; bloques: string[]; canceladas: string[] } {
+  const r = (json && typeof json === 'object' ? json : {}) as Record<string, unknown>
+  const ids = (x: unknown) => [...new Set((Array.isArray(x) ? x : []).map(uuidONull).filter((id): id is string => !!id))]
+  const bloques = ids(r.bloques)
+  const n = Number(r.creados)
+  return { creados: Number.isInteger(n) && n >= 0 && r.creados !== null ? n : bloques.length, bloques, canceladas: ids(r.reservas_canceladas) }
 }
 
 // ─── Cancelar varias (tenis_cancelar_varias) ──────────────────────────────────
