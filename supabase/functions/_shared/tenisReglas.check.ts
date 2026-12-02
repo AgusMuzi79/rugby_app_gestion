@@ -53,6 +53,8 @@ import {
   mailDestino,
   normalizarComentario,
   parsearBloqueoPuntual,
+  parsearBloqueosCreados,
+  parsearBloqueosPuntuales,
   parsearCancelarVarias,
   parsearCancelarUna,
   textoPushCancelacion,
@@ -580,6 +582,43 @@ await caso('bloqueo puntual: body nuevo o edición (id), cancha opcional, horari
   for (const tipo of ['clase', 'entrenamiento', 'torneo', 'no_disponible', 'en_suspenso', 'escuelita', 'academia_juan_2']) {
     assert.equal(parsearBloqueoPuntual({ ...base, tipo })?.tipo, tipo)
   }
+})
+
+await caso('bloqueos puntuales en varios días: canchas, rango de fechas, horas, tipo y título', () => {
+  const a = '11111111-1111-4111-8111-111111111111'
+  const b = '22222222-2222-4222-8222-222222222222'
+  const base = { canchas: [a, b, a], desde: '2026-12-01', hasta: '2026-12-08', hora_desde: '09:00', hora_hasta: '24:00', tipo: 'no_disponible', titulo: '  Lluvia ' }
+  assert.deepEqual(parsearBloqueosPuntuales(base),
+    { canchas: [a, b], desde: '2026-12-01', hasta: '2026-12-08', horaDesde: '09:00', horaHasta: '24:00', tipo: 'no_disponible', titulo: 'Lluvia' })
+  assert.equal(parsearBloqueosPuntuales({ ...base, canchas: null })?.canchas, null)
+  assert.equal(parsearBloqueosPuntuales({ ...base, canchas: undefined })?.canchas, null)
+  // Un solo día (desde = hasta) vale; el tope de 62 días y "hasta antes que desde" los decide la
+  // base (rango_invalido).
+  assert.equal(parsearBloqueosPuntuales({ ...base, hasta: '2026-12-01' })?.hasta, '2026-12-01')
+  assert.equal(parsearBloqueosPuntuales({ ...base, hasta: '2026-11-01' })?.hasta, '2026-11-01')
+  assert.equal(parsearBloqueosPuntuales({ ...base, titulo: 'x'.repeat(100) })?.titulo.length, 80)
+  assert.equal(parsearBloqueosPuntuales({ ...base, tipo: 'academia_juan' })?.tipo, 'academia_juan')
+  const muchas = Array.from({ length: 51 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`)
+  for (const malo of [
+    { ...base, canchas: [] }, { ...base, canchas: ['x'] }, { ...base, canchas: a }, { ...base, canchas: muchas },
+    { ...base, desde: '2026-02-30' }, { ...base, hasta: undefined }, { ...base, desde: 20261201 },
+    { ...base, hora_desde: '9:00' }, { ...base, hora_desde: '25:00' }, { ...base, hora_hasta: '24:30' },
+    { ...base, hora_hasta: undefined }, { ...base, tipo: 'Con Espacio' }, { ...base, tipo: undefined },
+    { ...base, titulo: '  ' }, { ...base, titulo: 5 },
+  ]) {
+    assert.equal(parsearBloqueosPuntuales(malo), null, JSON.stringify(malo))
+  }
+})
+
+await caso('bloqueos puntuales en varios días: respuesta de tenis_bloqueos_puntuales_crear', () => {
+  const a = '11111111-1111-4111-8111-111111111111'
+  const b = '22222222-2222-4222-8222-222222222222'
+  const c = '33333333-3333-4333-8333-333333333333'
+  assert.deepEqual(parsearBloqueosCreados({ creados: 6, bloques: [a, b, 'x'], reservas_canceladas: [b, c, b, 7, 'y'] }),
+    { creados: 6, bloques: [a, b], canceladas: [b, c] })
+  assert.deepEqual(parsearBloqueosCreados({ creados: '2', bloques: [a, b] }), { creados: 2, bloques: [a, b], canceladas: [] })
+  assert.deepEqual(parsearBloqueosCreados({ bloques: [a] }), { creados: 1, bloques: [a], canceladas: [] })
+  assert.deepEqual(parsearBloqueosCreados(null), { creados: 0, bloques: [], canceladas: [] })
 })
 
 await caso('cancelar varias: lee canceladas (avisos o ids) y omitidas de tenis_cancelar_varias', () => {

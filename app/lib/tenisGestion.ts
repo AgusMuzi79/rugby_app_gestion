@@ -517,19 +517,133 @@ export function canchasDestino(elegidas: readonly string[], canchas: readonly { 
   return enOrden
 }
 
-export interface ResultadoBloque { cancha: string; ok: boolean; mensaje?: string }
+// ─── Bloques nuevos en varios días ────────────────────────────────────────────
+// Un bloque nuevo se crea en varios días a la vez, en una sola llamada que crea todo o nada:
+// fijo = días de la semana × canchas (RPC tenis_bloques_fijos_crear); puntual = rango de fechas ×
+// canchas (tenis-gestion bloqueos-puntuales, cancela las reservas que pisan). Migración
+// 20261209000000. Editar un bloque sigue siendo de a uno.
 
-// Resumen de crear un bloque en varias canchas: null si salió todo bien.
-export function resumenBloques(r: readonly ResultadoBloque[]): { titulo: string; texto: string; ninguno: boolean } | null {
-  const fallas = r.filter(x => !x.ok)
-  if (fallas.length === 0) return null
-  const hechas = r.filter(x => x.ok).map(x => x.cancha)
-  const detalle = fallas.map(x => `Cancha ${x.cancha}: ${x.mensaje ?? 'no se pudo guardar'}`).join('\n')
-  if (hechas.length === 0) return { titulo: 'No se guardó el bloque', texto: detalle, ninguno: true }
+export const DIAS_SEMANA_CORTOS = ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB', 'DOM']
+export const MAX_DIAS_BLOQUEO = 62
+
+export type AtajoDias = 'lun_vie' | 'todos'
+
+export function diasAtajo(atajo: AtajoDias): number[] {
+  return atajo === 'lun_vie' ? [1, 2, 3, 4, 5] : [1, 2, 3, 4, 5, 6, 7]
+}
+
+// Prende o apaga un día ISO (1 = lunes … 7 = domingo); siempre ordenados y sin repetir.
+export function alternarDia(dias: readonly number[], dia: number): number[] {
+  if (!Number.isInteger(dia) || dia < 1 || dia > 7) return [...dias]
+  const set = new Set(dias)
+  if (set.has(dia)) set.delete(dia)
+  else set.add(dia)
+  return [...set].sort((a, b) => a - b)
+}
+
+// El atajo que coincide con los días elegidos (para marcar su chip), o null.
+export function atajoActivo(dias: readonly number[]): AtajoDias | null {
+  const clave = [...new Set(dias)].sort((a, b) => a - b).join(',')
+  if (clave === diasAtajo('todos').join(',')) return 'todos'
+  if (clave === diasAtajo('lun_vie').join(',')) return 'lun_vie'
+  return null
+}
+
+// "LUN a VIE", "todos los días", "SÁB y DOM", "LUN, MIÉ y VIE".
+export function textoDias(dias: readonly number[]): string {
+  const d = [...new Set(dias)].filter(x => x >= 1 && x <= 7).sort((a, b) => a - b)
+  if (d.length === 0) return ''
+  if (d.length === 7) return 'todos los días'
+  const nombre = (x: number) => DIAS_SEMANA_CORTOS[x - 1]
+  if (d.length >= 3 && d[d.length - 1] - d[0] === d.length - 1) return `${nombre(d[0])} a ${nombre(d[d.length - 1])}`
+  if (d.length === 1) return nombre(d[0])
+  return `${d.slice(0, -1).map(nombre).join(', ')} y ${nombre(d[d.length - 1])}`
+}
+
+// Fechas de desde a hasta, inclusive (como mucho MAX_DIAS_BLOQUEO + 1). [] si alguna no es válida o hasta es anterior.
+export function fechasRango(desde: string, hasta: string): string[] {
+  if (!esFechaValida(desde) || !esFechaValida(hasta) || hasta < desde) return []
+  const out: string[] = []
+  // Capped one past the limit: enough for validarRangoBloqueo to flag it, cheap on every keystroke.
+  for (let f = desde; f <= hasta && out.length <= MAX_DIAS_BLOQUEO; f = sumarDias(f, 1)) out.push(f)
+  return out
+}
+
+export function validarRangoBloqueo(desde: string, hasta: string): string | null {
+  if (!esFechaValida(desde) || !esFechaValida(hasta)) return 'Revisá las fechas (AAAA-MM-DD).'
+  if (hasta < desde) return 'La fecha "hasta" no puede ser anterior a "desde".'
+  if (sumarDias(desde, MAX_DIAS_BLOQUEO - 1) < hasta) return `Elegí un rango de hasta ${MAX_DIAS_BLOQUEO} días.`
+  return null
+}
+
+function seCrean(n: number): string {
+  return n === 1 ? 'Se crea 1 bloque' : `Se crean ${n} bloques`
+}
+
+// Canchas: null = todas (una fila por día). Fijo: "Se crean 10 bloques: canchas 04, 05 · LUN a VIE".
+export function resumenBloquesFijos(canchas: readonly string[] | null, dias: readonly number[]): { cantidad: number; texto: string } {
+  const nDias = new Set(dias).size
+  if (nDias === 0) return { cantidad: 0, texto: 'Elegí al menos un día.' }
+  const cantidad = (canchas?.length ?? 1) * nDias
+  const donde = canchas === null ? 'todas las canchas'
+    : canchas.length === 1 ? `cancha ${canchas[0]}` : `canchas ${canchas.join(', ')}`
+  return { cantidad, texto: `${seCrean(cantidad)}: ${donde} · ${textoDias(dias)}` }
+}
+
+// Puntual: "Se crean 16 bloques: 2 canchas × 8 días"; un solo día: "… · SÁB 05/12".
+export function resumenBloqueosPuntuales(
+  canchas: readonly string[] | null, desde: string, hasta: string,
+): { cantidad: number; dias: number; texto: string } {
+  const dias = fechasRango(desde, hasta).length
+  if (dias === 0) return { cantidad: 0, dias: 0, texto: '' }
+  const cantidad = (canchas?.length ?? 1) * dias
+  const donde = canchas === null ? 'todas las canchas'
+    : canchas.length === 1 ? `cancha ${canchas[0]}` : `${canchas.length} canchas`
+  const cuando = dias === 1 ? ` · ${etiquetaDiaCorta(desde)}` : ` × ${dias} días`
+  return { cantidad, dias, texto: `${seCrean(cantidad)}: ${donde}${cuando}` }
+}
+
+// Bloqueos puntuales de más de un día: se confirma antes (cancelan reservas y avisan).
+export function pideConfirmarBloqueos(dias: number): boolean {
+  return dias > 1
+}
+
+export function textoConfirmarBloqueos(resumen: string): string {
+  return `${resumen}.\n\nLas reservas que pisen se cancelan y se avisa a los jugadores.`
+}
+
+// canchasDestino() da [null] para todas: el servidor lo recibe como canchas = null.
+function canchasPayload(destinos: readonly (string | null)[]): string[] | null {
+  return destinos.includes(null) ? null : destinos.filter((c): c is string => c !== null)
+}
+
+export interface PayloadBloquesFijos {
+  canchas: string[] | null; dias_semana: number[]; tipo: TipoBloque; titulo: string
+  hora_desde: string; hora_hasta: string; vigente_desde: string; vigente_hasta: string | null
+}
+
+export function payloadBloquesFijos(destinos: readonly (string | null)[], b: {
+  tipo: TipoBloque; titulo: string; dias: readonly number[]; hora_desde: string; hora_hasta: string
+  vigente_desde: string; vigente_hasta: string
+}): PayloadBloquesFijos {
   return {
-    titulo: 'Bloque guardado en parte',
-    texto: `Se guardó en ${hechas.length === 1 ? 'la cancha' : 'las canchas'} ${hechas.join(', ')}.\nNo se pudo en:\n${detalle}`,
-    ninguno: false,
+    canchas: canchasPayload(destinos), dias_semana: [...new Set(b.dias)].sort((x, y) => x - y),
+    tipo: b.tipo, titulo: b.titulo.trim(), hora_desde: b.hora_desde, hora_hasta: b.hora_hasta,
+    vigente_desde: b.vigente_desde, vigente_hasta: b.vigente_hasta.trim() || null,
+  }
+}
+
+export interface PayloadBloqueosPuntuales {
+  canchas: string[] | null; desde: string; hasta: string; tipo: TipoBloque; titulo: string
+  hora_desde: string; hora_hasta: string
+}
+
+export function payloadBloqueosPuntuales(destinos: readonly (string | null)[], b: {
+  tipo: TipoBloque; titulo: string; desde: string; hasta: string; hora_desde: string; hora_hasta: string
+}): PayloadBloqueosPuntuales {
+  return {
+    canchas: canchasPayload(destinos), desde: b.desde, hasta: b.hasta,
+    tipo: b.tipo, titulo: b.titulo.trim(), hora_desde: b.hora_desde, hora_hasta: b.hora_hasta,
   }
 }
 

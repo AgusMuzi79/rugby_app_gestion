@@ -10,7 +10,7 @@ import {
 } from '@/lib/tenis'
 
 export type { AjusteCobro, Checkin, ComprobantePendiente, Infraccion, Suspension } from '@/lib/tenis'
-import type { BloqueEditable } from '@/lib/tenisGestion'
+import type { BloqueEditable, PayloadBloquesFijos, PayloadBloqueosPuntuales } from '@/lib/tenisGestion'
 import { parsearResumenMes, rangoMes, type ResumenDia } from '@/lib/tenisGrilla'
 import { ERROR_CARGA_TENIS, gestionTenis, rpcTenis, type ResultadoTenis } from './useTenisRpc'
 
@@ -137,6 +137,25 @@ export const accionesTenis = {
   // Bloque fijo semanal (academia, profes), con fecha de fin opcional.
   bloqueGuardar: (b: BloqueEditable) =>
     sinDatos(rpcTenis('tenis_bloque_guardar', { p: { ...b, fecha: null } }, 'No se pudo guardar el bloque. Probá de nuevo.')),
+
+  // Bloque fijo nuevo en varios días × canchas (migración 20261209000000): todo o nada.
+  bloquesFijosCrear: async (p: PayloadBloquesFijos): Promise<ResultadoTenis<{ creados: number }>> => {
+    const r = await rpcTenis('tenis_bloques_fijos_crear', { p }, 'No se pudieron guardar los bloques. Probá de nuevo.')
+    if (!r.ok) return r
+    const d = r.data as { creados?: unknown } | null
+    return ok({ creados: typeof d?.creados === 'number' ? d.creados : 0 })
+  },
+
+  // Bloqueo puntual nuevo en un rango de fechas × canchas: todo o nada; cancela las reservas que
+  // pisan y les avisa (por eso va por la Edge Function).
+  bloqueosPuntualesCrear: async (p: PayloadBloqueosPuntuales): Promise<ResultadoTenis<{ creados: number; canceladas: number }>> => {
+    const r = await gestionTenis({ action: 'bloqueos-puntuales', ...p }, 'No se pudo bloquear. Probá de nuevo.')
+    if (!r.ok) return r
+    return ok({
+      creados: typeof r.data.creados === 'number' ? r.data.creados : 0,
+      canceladas: Array.isArray(r.data.reservas_canceladas) ? r.data.reservas_canceladas.length : 0,
+    })
+  },
 
   bloqueBorrar: (id: string) =>
     sinDatos(rpcTenis('tenis_bloque_borrar', { p_id: id }, 'No se pudo borrar el bloque. Probá de nuevo.')),

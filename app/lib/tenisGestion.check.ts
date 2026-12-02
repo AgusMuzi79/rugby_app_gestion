@@ -9,6 +9,19 @@ import {
   bloqueDesdeItem,
   modoBloqueItem,
   canchasDestino,
+  alternarDia,
+  atajoActivo,
+  diasAtajo,
+  fechasRango,
+  MAX_DIAS_BLOQUEO,
+  payloadBloquesFijos,
+  payloadBloqueosPuntuales,
+  pideConfirmarBloqueos,
+  resumenBloquesFijos,
+  resumenBloqueosPuntuales,
+  textoConfirmarBloqueos,
+  textoDias,
+  validarRangoBloqueo,
   estadoNovedad,
   columnasReporte,
   etiquetaAnticipacion,
@@ -22,7 +35,6 @@ import {
   parsearHorarios,
   parsearListado,
   parsearNovedades,
-  resumenBloques,
   parsearReporte,
   rangoPorDefecto,
   sumarDias,
@@ -252,13 +264,80 @@ caso('bloques en varias canchas', () => {
   assert.deepEqual(canchasDestino(['c3', 'c1'], canchas), ['c1', 'c3'])
   assert.deepEqual(canchasDestino(['c1', 'c2', 'c3'], canchas), [null])
   assert.deepEqual(canchasDestino(['zz'], canchas), [null])
-  assert.equal(resumenBloques([{ cancha: '01', ok: true }, { cancha: '02', ok: true }]), null)
-  const parte = resumenBloques([{ cancha: '01', ok: true }, { cancha: '02', ok: false, mensaje: 'Se superpone.' }])
-  assert.equal(parte?.ninguno, false)
-  assert.match(parte?.texto ?? '', /la cancha 01[\s\S]*Cancha 02: Se superpone\./)
-  const nada = resumenBloques([{ cancha: '01', ok: false }])
-  assert.equal(nada?.ninguno, true)
-  assert.match(nada?.texto ?? '', /Cancha 01: no se pudo guardar/)
+})
+
+caso('bloques fijos en varios días: chips, atajos y texto de los días', () => {
+  assert.deepEqual(alternarDia([3, 1], 2), [1, 2, 3])
+  assert.deepEqual(alternarDia([1, 2, 3], 2), [1, 3])
+  assert.deepEqual(alternarDia([], 7), [7])
+  assert.deepEqual(alternarDia([1], 9), [1])
+  assert.deepEqual(diasAtajo('lun_vie'), [1, 2, 3, 4, 5])
+  assert.deepEqual(diasAtajo('todos'), [1, 2, 3, 4, 5, 6, 7])
+  assert.equal(atajoActivo([1, 2, 3, 4, 5]), 'lun_vie')
+  assert.equal(atajoActivo([7, 6, 5, 4, 3, 2, 1]), 'todos')
+  assert.equal(atajoActivo([1, 2, 3]), null)
+  assert.equal(atajoActivo([]), null)
+  assert.equal(textoDias([1, 2, 3, 4, 5]), 'LUN a VIE')
+  assert.equal(textoDias([1, 2, 3, 4, 5, 6, 7]), 'todos los días')
+  assert.equal(textoDias([6, 7]), 'SÁB y DOM')
+  assert.equal(textoDias([5, 1, 3]), 'LUN, MIÉ y VIE')
+  assert.equal(textoDias([2]), 'MAR')
+  assert.equal(textoDias([2, 3, 4, 6]), 'MAR, MIÉ, JUE y SÁB')
+  assert.equal(textoDias([]), '')
+})
+
+caso('bloqueos puntuales en varios días: rango de fechas', () => {
+  assert.deepEqual(fechasRango('2026-12-30', '2027-01-02'), ['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02'])
+  assert.deepEqual(fechasRango('2026-12-01', '2026-12-01'), ['2026-12-01'])
+  assert.deepEqual(fechasRango('2026-12-02', '2026-12-01'), [])
+  assert.deepEqual(fechasRango('2026-02-30', '2026-03-02'), [])
+  assert.equal(fechasRango('2026-12-01', '2027-01-31').length, 62)
+  // A far 'hasta' typed by mistake must not build millions of dates (the summary runs on every keystroke).
+  assert.equal(fechasRango('2026-12-01', '9999-12-31').length, MAX_DIAS_BLOQUEO + 1)
+  assert.equal(validarRangoBloqueo('2026-12-01', '2026-12-01'), null)
+  assert.equal(validarRangoBloqueo('2026-12-01', '2027-01-31'), null)
+  assert.equal(validarRangoBloqueo('2026-12-01', '2027-02-01'), 'Elegí un rango de hasta 62 días.')
+  assert.equal(validarRangoBloqueo('2026-12-02', '2026-12-01'), 'La fecha "hasta" no puede ser anterior a "desde".')
+  assert.equal(validarRangoBloqueo('2026-12-1', '2026-12-01'), 'Revisá las fechas (AAAA-MM-DD).')
+  assert.equal(validarRangoBloqueo('2026-12-01', ''), 'Revisá las fechas (AAAA-MM-DD).')
+  assert.equal(MAX_DIAS_BLOQUEO, 62)
+})
+
+caso('bloques en varios días: resumen de lo que se crea', () => {
+  assert.deepEqual(resumenBloquesFijos(['04', '05'], [1, 2, 3, 4, 5]),
+    { cantidad: 10, texto: 'Se crean 10 bloques: canchas 04, 05 · LUN a VIE' })
+  assert.deepEqual(resumenBloquesFijos(null, [6, 7]), { cantidad: 2, texto: 'Se crean 2 bloques: todas las canchas · SÁB y DOM' })
+  assert.deepEqual(resumenBloquesFijos(['03'], [2]), { cantidad: 1, texto: 'Se crea 1 bloque: cancha 03 · MAR' })
+  assert.deepEqual(resumenBloquesFijos(['03'], []), { cantidad: 0, texto: 'Elegí al menos un día.' })
+  assert.deepEqual(resumenBloqueosPuntuales(['01', '02'], '2026-12-01', '2026-12-08'),
+    { cantidad: 16, dias: 8, texto: 'Se crean 16 bloques: 2 canchas × 8 días' })
+  assert.deepEqual(resumenBloqueosPuntuales(null, '2026-12-01', '2026-12-03'),
+    { cantidad: 3, dias: 3, texto: 'Se crean 3 bloques: todas las canchas × 3 días' })
+  assert.deepEqual(resumenBloqueosPuntuales(['05'], '2026-12-01', '2026-12-02'),
+    { cantidad: 2, dias: 2, texto: 'Se crean 2 bloques: cancha 05 × 2 días' })
+  assert.deepEqual(resumenBloqueosPuntuales(['05'], '2026-12-05', '2026-12-05'),
+    { cantidad: 1, dias: 1, texto: 'Se crea 1 bloque: cancha 05 · SÁB 05/12' })
+  assert.deepEqual(resumenBloqueosPuntuales(['01', '02'], '2026-12-05', '2026-12-05'),
+    { cantidad: 2, dias: 1, texto: 'Se crean 2 bloques: 2 canchas · SÁB 05/12' })
+  assert.deepEqual(resumenBloqueosPuntuales(['01'], '2026-12-05', '2026-12-01'), { cantidad: 0, dias: 0, texto: '' })
+  assert.equal(pideConfirmarBloqueos(1), false)
+  assert.equal(pideConfirmarBloqueos(2), true)
+  assert.equal(textoConfirmarBloqueos('Se crean 16 bloques: 2 canchas × 8 días'),
+    'Se crean 16 bloques: 2 canchas × 8 días.\n\nLas reservas que pisen se cancelan y se avisa a los jugadores.')
+})
+
+caso('bloques en varios días: lo que se manda al servidor', () => {
+  const base = { tipo: 'clase', titulo: '  Academia ', hora_desde: '18:00', hora_hasta: '20:00' }
+  assert.deepEqual(payloadBloquesFijos(['c1', 'c2'], { ...base, dias: [5, 1, 5], vigente_desde: '2026-12-01', vigente_hasta: '' }), {
+    canchas: ['c1', 'c2'], dias_semana: [1, 5], tipo: 'clase', titulo: 'Academia',
+    hora_desde: '18:00', hora_hasta: '20:00', vigente_desde: '2026-12-01', vigente_hasta: null,
+  })
+  assert.equal(payloadBloquesFijos([null], { ...base, dias: [1], vigente_desde: '2026-12-01', vigente_hasta: '2026-12-31' }).canchas, null)
+  assert.equal(payloadBloquesFijos([null], { ...base, dias: [1], vigente_desde: '2026-12-01', vigente_hasta: ' 2026-12-31 ' }).vigente_hasta, '2026-12-31')
+  assert.deepEqual(payloadBloqueosPuntuales(['c2'], { ...base, desde: '2026-12-01', hasta: '2026-12-08' }), {
+    canchas: ['c2'], desde: '2026-12-01', hasta: '2026-12-08', tipo: 'clase', titulo: 'Academia', hora_desde: '18:00', hora_hasta: '20:00',
+  })
+  assert.equal(payloadBloqueosPuntuales([null], { ...base, desde: '2026-12-01', hasta: '2026-12-01' }).canchas, null)
 })
 
 caso('editar bloque desde la grilla: fijo y puntual', () => {
