@@ -383,10 +383,10 @@ select pg_temp.espera(pg_temp.bloques('Revisión'), '* 2026-11-21 16:30-18:00 en
 -- Rango.
 select pg_temp.espera(pg_temp.err($$select tenis_bloqueos_puntuales_crear(jsonb_build_object('canchas', pg_temp.cas(8),
   'desde', '2026-12-01', 'hasta', '2027-02-01', 'hora_desde', '08:00', 'hora_hasta', '09:00', 'tipo', 'no_disponible', 'titulo', 'Mal'))$$),
-  'rango_bloques', 'más de 62 días → rango_bloques');
+  'rango_invalido', 'más de 62 días → rango_invalido');
 select pg_temp.espera(pg_temp.err($$select tenis_bloqueos_puntuales_crear(jsonb_build_object('canchas', pg_temp.cas(8),
   'desde', '2026-12-02', 'hasta', '2026-12-01', 'hora_desde', '08:00', 'hora_hasta', '09:00', 'tipo', 'no_disponible', 'titulo', 'Mal'))$$),
-  'rango_bloques', 'hasta antes que desde → rango_bloques');
+  'rango_invalido', 'hasta antes que desde → rango_invalido');
 select pg_temp.espera(
   (select r->>'creados' from tenis_bloqueos_puntuales_crear(jsonb_build_object('canchas', pg_temp.cas(8),
      'desde', '2026-12-01', 'hasta', '2027-01-31', 'hora_desde', '08:00', 'hora_hasta', '09:00',

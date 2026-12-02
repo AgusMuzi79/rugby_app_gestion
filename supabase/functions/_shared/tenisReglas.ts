@@ -467,7 +467,7 @@ const MOTIVOS: Record<string, string> = {
   tipo_sistema: 'Los tipos fijos no se pueden cambiar ni borrar.',
   tipo_en_uso: 'Hay bloques con ese tipo: desactivalo en vez de borrarlo.',
   fuera_de_vista: 'Ese día todavía no se puede ver.',
-  rango_bloques: 'Revisá las fechas: "hasta" no puede ser antes que "desde" y el rango es de hasta 62 días.',
+  rango_invalido: 'Revisá las fechas: "hasta" no puede ser antes que "desde" y el rango es de hasta 62 días.',
   hueco_invalido: 'Ese horario dejaría un hueco de menos de una hora en la cancha. Elegí uno pegado a otro turno o con al menos una hora libre.',
   // Sólo Edge Functions.
   limitado: 'Hiciste muchos pedidos seguidos. Probá de nuevo en un rato.',
@@ -992,7 +992,7 @@ export function parsearBloqueoPuntual(body: Record<string, unknown>): BloqueoPun
 
 // ─── Bloqueos puntuales en varios días (tenis-gestion bloqueos-puntuales) ─────
 // RPC tenis_bloqueos_puntuales_crear (migración 20261209000000): rango de fechas × canchas, todo
-// o nada. El tope de 62 días y "hasta antes que desde" los decide la base (rango_bloques).
+// o nada. El tope de 62 días y "hasta antes que desde" los decide la base (rango_invalido).
 
 export const BLOQUEOS_CANCHAS_MAX = 50
 // Hora de la grilla: HH:MM, o 24:00 (hasta medianoche).

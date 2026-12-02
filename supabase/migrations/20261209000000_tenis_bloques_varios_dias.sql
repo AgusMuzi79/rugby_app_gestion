@@ -22,7 +22,8 @@
 --     canchas involucradas se toman al principio, en orden), misma cancelación y mismo aviso.
 --     Una reserva cancelada aparece una sola vez (la segunda vez ya no está viva).
 --
--- Código de error nuevo: rango_bloques (fechas invertidas o más de 62 días).
+-- Sin códigos de error nuevos: un rango de fechas invertido o de más de 62 días responde
+-- rango_invalido (el mismo de los reportes, 20261128000000).
 --
 -- No redefine ninguna función existente. Deploy: aplicar ANTES de deployar la tenis-gestion
 -- nueva (acción bloqueos-puntuales) y antes de la OTA. La app vieja sigue andando: usa
@@ -162,7 +163,7 @@ begin
     perform tenis_error('bloque_invalido');
   end if;
   if v_hasta < v_desde or v_hasta - v_desde + 1 > 62 then
-    perform tenis_error('rango_bloques');
+    perform tenis_error('rango_invalido');
   end if;
 
   -- Todas las canchas involucradas, en orden, antes de empezar (mismo lock que toma una reserva

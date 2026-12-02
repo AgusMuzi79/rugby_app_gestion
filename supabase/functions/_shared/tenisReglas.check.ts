@@ -593,7 +593,7 @@ await caso('bloqueos puntuales en varios días: canchas, rango de fechas, horas,
   assert.equal(parsearBloqueosPuntuales({ ...base, canchas: null })?.canchas, null)
   assert.equal(parsearBloqueosPuntuales({ ...base, canchas: undefined })?.canchas, null)
   // Un solo día (desde = hasta) vale; el tope de 62 días y "hasta antes que desde" los decide la
-  // base (rango_bloques).
+  // base (rango_invalido).
   assert.equal(parsearBloqueosPuntuales({ ...base, hasta: '2026-12-01' })?.hasta, '2026-12-01')
   assert.equal(parsearBloqueosPuntuales({ ...base, hasta: '2026-11-01' })?.hasta, '2026-11-01')
   assert.equal(parsearBloqueosPuntuales({ ...base, titulo: 'x'.repeat(100) })?.titulo.length, 80)
