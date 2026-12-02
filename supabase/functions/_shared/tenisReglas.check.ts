@@ -80,6 +80,13 @@ import {
   tiposBloquePublicos,
   turnosLibresDia,
 } from './tenisReglas.ts'
+import {
+  configDesdeFila,
+  esPerfilGestorTenis,
+  normalizarWhatsapp,
+  textoPushComprobanteSubido,
+  textoPushInvitadoReserva,
+} from './tenisReglas.ts'
 
 let casos = 0
 async function caso(nombre: string, fn: () => void | Promise<void>) {
@@ -834,6 +841,52 @@ await caso('invitados: límite de consultas por IP (HMAC, sin IP no hay límite)
   const esperado = createHmac('sha256', 'k').update('consulta:1.2.3.4').digest('hex')
   assert.deepEqual(c, { clave: `tenis:consulta:ip:${esperado}`, ...LIMITE_CONSULTA_IP })
   assert.equal(c.clave.includes('1.2.3.4'), false)
+})
+
+await caso('WhatsApp para comprobantes: sólo dígitos con código de país (8 a 15)', () => {
+  assert.equal(normalizarWhatsapp('5492494123456'), '5492494123456')
+  assert.equal(normalizarWhatsapp('+54 9 2494 12-3456'), '5492494123456')
+  assert.equal(normalizarWhatsapp('(54) 9 2494 123456'), '5492494123456')
+  assert.equal(normalizarWhatsapp(''), null)
+  assert.equal(normalizarWhatsapp('   '), null)
+  assert.equal(normalizarWhatsapp(null), null)
+  assert.equal(normalizarWhatsapp(5492494123456), null)
+  assert.equal(normalizarWhatsapp('1234567'), null, 'muy corto')
+  assert.equal(normalizarWhatsapp('1234567890123456'), null, 'más de 15')
+  assert.equal(normalizarWhatsapp('54 9 abc'), null)
+  assert.equal(configDesdeFila(null).whatsapp_comprobantes, null)
+  assert.equal(configDesdeFila({ whatsapp_comprobantes: '5492494123456' }).whatsapp_comprobantes, '5492494123456')
+  assert.equal(configDesdeFila({ whatsapp_comprobantes: 'x' }).whatsapp_comprobantes, null)
+})
+
+await caso('gestión de tenis: admin o subcomisión de tenis, activos (rol o roles[])', () => {
+  assert.equal(esPerfilGestorTenis({ rol: 'admin', roles: null, deporte: null, activo: true }), true)
+  assert.equal(esPerfilGestorTenis({ rol: 'socio', roles: ['socio', 'admin'], deporte: null, activo: true }), true)
+  assert.equal(esPerfilGestorTenis({ rol: 'socio', roles: ['socio', 'subcomision'], deporte: 'tenis', activo: true }), true)
+  assert.equal(esPerfilGestorTenis({ rol: 'subcomision', roles: null, deporte: 'rugby', activo: true }), false)
+  assert.equal(esPerfilGestorTenis({ rol: 'canchero', roles: ['canchero'], deporte: 'tenis', activo: true }), false)
+  assert.equal(esPerfilGestorTenis({ rol: 'admin', roles: ['admin'], deporte: null, activo: false }), false)
+})
+
+await caso('push a la gestión: reserva de invitado confirmada y comprobante subido', () => {
+  const a = { titular_nombre: 'Juan Pérez', cancha: '03', inicio: ar('2026-12-05T10:00') }
+  assert.deepEqual(textoPushInvitadoReserva({ ...a, faltaComprobante: true }), {
+    title: 'Nueva reserva de invitado',
+    body: 'Juan Pérez · cancha 03 · sáb 5/12 10:00. Falta el comprobante.',
+  })
+  assert.deepEqual(textoPushInvitadoReserva({ ...a, faltaComprobante: false }), {
+    title: 'Nueva reserva de invitado',
+    body: 'Juan Pérez · cancha 03 · sáb 5/12 10:00.',
+  })
+  assert.deepEqual(textoPushComprobanteSubido(a), {
+    title: 'Comprobante para revisar',
+    body: 'Juan Pérez subió el comprobante · cancha 03 · sáb 5/12 10:00.',
+  })
+  // Hora de la grilla (sin margen) y día local: 22:30 de Argentina ya es otro día en UTC.
+  const noche = textoPushComprobanteSubido({ titular_nombre: '  ', cancha: null, inicio: ar('2026-11-27T22:30') })
+  assert.equal(noche.body, 'Un invitado subió el comprobante · vie 27/11 22:30.')
+  assert.equal(textoPushInvitadoReserva({ titular_nombre: null, cancha: null, inicio: ar('2026-11-29T08:00'), faltaComprobante: true }).body,
+    'Un invitado · dom 29/11 08:00. Falta el comprobante.')
 })
 
 console.log(`\n${casos} casos ok`)

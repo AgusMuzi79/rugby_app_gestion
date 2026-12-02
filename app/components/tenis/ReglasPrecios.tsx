@@ -3,7 +3,7 @@ import { View, Text, TextInput, ScrollView, Switch, KeyboardAvoidingView, Platfo
 import { colors } from '@/constants/theme'
 import { accionesTenis } from '@/hooks/useTenisGestor'
 import { accionesGestion } from '@/hooks/useTenisGestion'
-import { DIAS_SEMANA, parsearHorarios, validarHorarios, type HorarioDia } from '@/lib/tenisGestion'
+import { DIAS_SEMANA, parsearHorarios, validarHorarios, validarWhatsapp, type HorarioDia } from '@/lib/tenisGestion'
 import { esHoraValida, normalizarHora, type TenisConfig } from '@/lib/tenis'
 import { formatMonto } from '@/lib/formatoMonto'
 import { Aviso, Boton, Titulo, estilosTenis } from './ui'
@@ -75,10 +75,12 @@ export function ReglasPrecios({ config, onGuardado }: { config: TenisConfig; onG
   const [ok, setOk] = useState(false)
   const [horarios, setHorarios] = useState<HorarioDia[] | null>(() => horariosDe(config))
   const [diasVista, setDiasVista] = useState(String(config.dias_vista))
+  const [whatsapp, setWhatsapp] = useState(config.whatsapp_comprobantes ?? '')
 
   useEffect(() => {
     setForm(config); setTextos({})
     setHorarios(horariosDe(config)); setDiasVista(String(config.dias_vista))
+    setWhatsapp(config.whatsapp_comprobantes ?? '')
   }, [config])
 
   function cambiarDia(dia: number, cambio: Partial<HorarioDia>) {
@@ -108,6 +110,9 @@ export function ReglasPrecios({ config, onGuardado }: { config: TenisConfig; onG
       setError('Revisá el horario de las canchas (HH:MM).'); return
     }
     if (!nuevo.alias_pago.trim()) { setError('Completá el alias para transferencias.'); return }
+    const wa = validarWhatsapp(whatsapp)
+    if (!wa.ok) { setError(wa.mensaje); return }
+    nuevo.whatsapp_comprobantes = wa.valor
     const vista = Number(diasVista)
     if (horariosN) {
       const e = validarHorarios(horariosN)
@@ -216,6 +221,18 @@ export function ReglasPrecios({ config, onGuardado }: { config: TenisConfig; onG
           autoCorrect={false}
           accessibilityLabel="Alias para transferencias"
         />
+        <Text style={estilosTenis.label}>WHATSAPP PARA COMPROBANTES</Text>
+        <TextInput
+          style={estilosTenis.input}
+          value={whatsapp}
+          onChangeText={setWhatsapp}
+          keyboardType="phone-pad"
+          autoCorrect={false}
+          placeholder="5492494123456"
+          placeholderTextColor={colors.muted}
+          accessibilityLabel="WhatsApp para comprobantes"
+        />
+        <Text style={estilosTenis.mutedCard}>Con código de país, ej. 5492494123456. Vacío = sin botón</Text>
         <View style={s.switchFila}>
           <Text style={[estilosTenis.textoCard, { flex: 1 }]}>No dejar reservar a socios con la cuota atrasada</Text>
           <Switch

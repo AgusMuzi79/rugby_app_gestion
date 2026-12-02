@@ -542,7 +542,8 @@ export default function ReservarForm() {
               <span className="tabular-nums">{formatearPrecio(resumen.total)}</span>
             </p>
             <p className="font-lora text-sm text-texto-2 mt-3">
-              El pago es por transferencia. Después de confirmar por mail, subís el comprobante hasta{' '}
+              El pago es por transferencia. Después de confirmar por mail, subís el comprobante
+              {config.whatsapp_comprobantes ? ' (o lo mandás por WhatsApp)' : ''} hasta{' '}
               {config.comprobante_horas_antes} horas antes del turno.
             </p>
           </Paso>

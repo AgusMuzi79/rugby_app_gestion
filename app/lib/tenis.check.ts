@@ -504,6 +504,26 @@ caso('comprobantes pendientes: resumen + titular {nombre, dni, email}', () => {
   assert.equal(c.email, 'ana@mail.com')
   assert.equal(c.total, 16000)
   assert.equal(c.vence_at, `${FECHA}T15:00:00-03:00`)
+  assert.equal(c.subido, true)
+  assert.equal(c.comprobante_estado, 'pendiente')
+})
+
+caso('comprobantes sin subir (WhatsApp): sin path, con el estado y el motivo del rechazo', () => {
+  const [c] = parsearComprobantes([{
+    ...resumenStaff, comprobante_path: null, comprobante_estado: 'rechazado', comprobante_motivo: 'No se lee',
+    titular: { invitado_id: I1, nombre: 'Ana Paz', dni: '30111777', email: 'ana@mail.com' },
+  }])
+  assert.equal(c.subido, false)
+  assert.equal(c.comprobante_estado, 'rechazado')
+  assert.equal(c.motivo, 'No se lee')
+})
+
+caso('config: WhatsApp para comprobantes (sin el campo o vacío = null)', () => {
+  assert.equal(CONFIG_DEFECTO.whatsapp_comprobantes, null)
+  assert.equal(parsearConfig({}).whatsapp_comprobantes, null)
+  assert.equal(parsearConfig({ whatsapp_comprobantes: null }).whatsapp_comprobantes, null)
+  assert.equal(parsearConfig({ whatsapp_comprobantes: '5492494123456' }).whatsapp_comprobantes, '5492494123456')
+  assert.equal(parsearConfig({ whatsapp_comprobantes: 5492494123456 }).whatsapp_comprobantes, null)
 })
 
 caso('check-in: jugador.jugador_id y reserva como resumen staff', () => {

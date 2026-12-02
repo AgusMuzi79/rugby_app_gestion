@@ -174,6 +174,14 @@ export const accionesTenis = {
       'No se pudo resolver el comprobante. Probá de nuevo.',
     )),
 
+  // Sólo gestora: el comprobante le llegó por WhatsApp. Confirma la reserva como
+  // al aprobar uno subido y le manda el mismo mail al invitado (20261208000000).
+  comprobanteWhatsapp: (reservaId: string) =>
+    sinDatos(gestionTenis(
+      { action: 'comprobante-whatsapp', reserva_id: reservaId },
+      'No se pudo confirmar el comprobante. Probá de nuevo.',
+    )),
+
   infraccionCrear: (a: { socioId: string | null; invitadoId: string | null; reservaId: string | null; tipo: string; nota: string }) =>
     sinDatos(rpcTenis('tenis_infraccion_crear', {
       p_socio_id: a.socioId, p_invitado_id: a.invitadoId, p_reserva_id: a.reservaId, p_tipo: a.tipo, p_nota: a.nota,
@@ -237,6 +245,26 @@ export function useComprobantesPendientes() {
     if (r.ok) { setLista(parsearComprobantes(r.data)); setError(null) } else setError(r.mensaje)
     setLoading(false)
   }, [])
+
+  useEffect(() => { refetch() }, [refetch])
+  return { lista, loading, error, refetch }
+}
+
+// Reservas de invitados esperando el comprobante sin uno subido para revisar
+// (`tenis_comprobantes_sin_subir`, sólo gestora): las puede confirmar si el
+// comprobante le llegó por WhatsApp. Sin `habilitado` (canchero) no consulta.
+export function useComprobantesSinSubir(habilitado: boolean) {
+  const [lista,   setLista]   = useState<ComprobantePendiente[]>([])
+  const [loading, setLoading] = useState(habilitado)
+  const [error,   setError]   = useState<string | null>(null)
+
+  const refetch = useCallback(async () => {
+    if (!habilitado) { setLista([]); setError(null); setLoading(false); return }
+    setLoading(true)
+    const r = await rpcTenis('tenis_comprobantes_sin_subir', {}, ERROR_CARGA_TENIS)
+    if (r.ok) { setLista(parsearComprobantes(r.data)); setError(null) } else setError(r.mensaje)
+    setLoading(false)
+  }, [habilitado])
 
   useEffect(() => { refetch() }, [refetch])
   return { lista, loading, error, refetch }

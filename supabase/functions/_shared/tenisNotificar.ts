@@ -8,6 +8,7 @@ import { tutoresPorSocio } from './tutores.ts'
 import {
   clavePush,
   configDesdeFila,
+  esPerfilGestorTenis,
   mailDestino,
   parsearHorarios,
   type EstadoPush,
@@ -207,6 +208,20 @@ export async function pushAPerfilesDetalle(avisos: AvisoPushPerfil[]): Promise<M
     aviso: a,
     perfiles: [a.profileId],
   })))
+}
+
+/**
+ * Perfiles de la gestión de tenis (como tenis_perfil_gestor(): admin, o subcomisión con deporte
+ * 'tenis'; activos; rol activo o roles[]). La base filtra por candidatos y esPerfilGestorTenis decide.
+ */
+export async function perfilesGestoresTenis(): Promise<string[]> {
+  const { data, error } = await supabaseAdmin
+    .from('profiles')
+    .select('id, rol, roles, deporte, activo')
+    .eq('activo', true)
+    .or('rol.eq.admin,rol.eq.subcomision,roles.cs.{admin},roles.cs.{subcomision}')
+  if (error) throw new Error(`Error leyendo profiles de la gestión: ${error.message}`)
+  return (data ?? []).filter((p) => esPerfilGestorTenis(p)).map((p) => p.id as string)
 }
 
 /** Manda cada aviso a los teléfonos de sus perfiles y devuelve el estado por clave. */

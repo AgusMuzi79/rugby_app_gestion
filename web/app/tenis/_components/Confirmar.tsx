@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
-  formatearFechaHora, formatearPrecio, horaArgentina, pantallaConfirmar, validarComprobante,
-  vencimientoComprobante, CONFIG_DEFAULT,
+  formatearFechaHora, formatearPrecio, horaArgentina, linkWhatsapp, mensajeWhatsappComprobante, pantallaConfirmar,
+  validarComprobante, vencimientoComprobante, CONFIG_DEFAULT,
 } from '@/lib/tenis'
 import { tenisInvitados } from './api'
 import { Aviso, BotonPrincipal, Seccion } from './ui'
@@ -15,6 +15,9 @@ type Confirmada = {
   total?: number
   alias?: string
   comprobante_vence_at?: string | null
+  // For the WhatsApp message; `whatsapp` = club number (null/absent = no button).
+  titular_nombre?: string | null
+  whatsapp?: string | null
   reserva?: {
     id?: string | null
     cancha?: string | null
@@ -105,6 +108,13 @@ function Confirmacion({ token, data }: { token: string; data: Confirmada }) {
   const r = data.reserva
   const vence = data.comprobante_vence_at ?? (r?.inicio ? vencimientoComprobante(r.inicio) : null)
   const [comprobante, setComprobante] = useState(r?.comprobante_estado ?? null)
+  const whatsapp = linkWhatsapp(data.whatsapp, mensajeWhatsappComprobante({
+    nombre: data.titular_nombre ?? null,
+    cancha: r?.cancha ?? null,
+    inicio: r?.inicio ?? null,
+    modalidad: r?.modalidad ?? null,
+    total: typeof data.total === 'number' ? data.total : null,
+  }))
 
   return (
     <>
@@ -144,7 +154,7 @@ function Confirmacion({ token, data }: { token: string; data: Confirmada }) {
             <Alias alias={alias} />
             {vence && (
               <p className="font-lora text-sm text-tinta mt-4">
-                Subí el comprobante antes del <strong>{formatearFechaHora(vence)}</strong>. Si no, la reserva se cancela sola.
+                {whatsapp ? 'Mandá' : 'Subí'} el comprobante antes del <strong>{formatearFechaHora(vence)}</strong>. Si no, la reserva se cancela sola.
               </p>
             )}
           </Seccion>
@@ -153,7 +163,7 @@ function Confirmacion({ token, data }: { token: string; data: Confirmada }) {
               El club rechazó el comprobante{r?.comprobante_motivo ? `: ${r.comprobante_motivo}` : '.'} Subí uno nuevo.
             </Aviso>
           )}
-          <SubirComprobante token={token} onListo={() => setComprobante('pendiente')} />
+          <SubirComprobante token={token} whatsapp={whatsapp} onListo={() => setComprobante('pendiente')} />
         </>
       )}
     </>
@@ -187,7 +197,7 @@ function Alias({ alias }: { alias: string }) {
   )
 }
 
-function SubirComprobante({ token, onListo }: { token: string; onListo: () => void }) {
+function SubirComprobante({ token, whatsapp, onListo }: { token: string; whatsapp: string | null; onListo: () => void }) {
   const [archivo, setArchivo] = useState<File | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [subiendo, setSubiendo] = useState(false)
@@ -246,6 +256,22 @@ function SubirComprobante({ token, onListo }: { token: string; onListo: () => vo
       <BotonPrincipal onClick={() => void subir()} disabled={subiendo || !archivo}>
         {subiendo ? 'SUBIENDO…' : 'ENVIAR COMPROBANTE'}
       </BotonPrincipal>
+      {whatsapp && (
+        <div className="border-t border-gris-claro mt-5 pt-5">
+          <p className="font-lora text-sm text-tinta/80 mb-3">
+            ¿Preferís mandarlo por WhatsApp? Se abre el chat del club con tus datos de la reserva: adjuntá
+            la foto o el PDF y mandalo. El club confirma tu reserva cuando lo recibe y te avisa por mail.
+          </p>
+          <a
+            href={whatsapp}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="block w-full text-center border border-borde-control text-tinta font-lora text-sm font-semibold tracking-widest py-4 min-h-11 hover:border-oro transition-colors"
+          >
+            ENVIAR COMPROBANTE POR WHATSAPP
+          </a>
+        </div>
+      )}
     </Seccion>
   )
 }
