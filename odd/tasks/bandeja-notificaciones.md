@@ -154,5 +154,9 @@ no Noticias tab. The header is shared by every role.
   Follow-ups: per-sender coverage (R3-entrypoints-sin-cobertura); per-`data.type` deep links;
   inbox auto-refresh while open.
 
+- 2026-12-01: whole-branch review `review-e02570963a19b697` approved and acknowledged. Findings:
+  `R3-clave-noticia-sin-id` not reachable (handler returns 400 without `noticiaId`, notifications/index.ts:113);
+  follow-ups: tests for the store's async wiring (`bandejaStore.ts`) and the push-tap flow in `_layout.tsx`.
+
 ## Next step
 Review the app + fix slice, then user decides push/PR, migration apply, deploys and OTA.
