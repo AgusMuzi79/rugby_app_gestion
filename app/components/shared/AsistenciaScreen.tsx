@@ -20,7 +20,7 @@ import { horaGuardado } from '@/lib/plantelGuardado'
 import { ErrorCarga } from '@/components/shared/ErrorCarga'
 import { useAnuncioAccesible } from '@/components/shared/useAnuncioAccesible'
 import { colors, fonts } from '@/constants/theme'
-import { AvatarPerfil } from '@/components/shared/Header'
+import { AccionesHeader } from '@/components/shared/Header'
 
 // ─── Tokens ───────────────────────────────────────────────────────────────────
 
@@ -302,7 +302,7 @@ export function AsistenciaScreen() {
             <Text style={s.seccion}>SECCIÓN · CANCHA</Text>
             <Text style={s.titulo}>Toma de asistencia</Text>
           </View>
-          <AvatarPerfil />
+          <AccionesHeader />
         </View>
         <Text style={s.headerMeta}>
           {divisionNombre.toUpperCase()} · {fechaFormateada(fecha).toUpperCase()} · CANCHA PRINCIPAL

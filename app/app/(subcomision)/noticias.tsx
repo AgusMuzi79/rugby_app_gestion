@@ -22,7 +22,7 @@ import { useNoticiasSubcomision, type NoticiaSubco } from '@/hooks/useNoticiasSu
 import { DIAS_DESTACADA, MAX_IMAGENES_NOTICIA } from '@/lib/noticiaSubcomision'
 import { estaDestacada } from '@/lib/ordenNoticias'
 import { fonts } from '@/constants/theme'
-import { AvatarPerfil } from '@/components/shared/Header'
+import { AccionesHeader } from '@/components/shared/Header'
 import { useTheme } from '@/contexts/ThemeContext'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -298,7 +298,7 @@ export default function NoticiasSubcomisionScreen() {
       <View style={s.header}>
         <View style={s.labelFila}>
           <Text style={[s.labelHeader, { color: tc.oro }]}>SUBCOMISIÓN</Text>
-          <AvatarPerfil />
+          <AccionesHeader />
         </View>
         <View style={s.headerRow}>
           <Text style={[s.titulo, { color: tc.texto }]}>Noticias</Text>

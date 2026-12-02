@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { View, Text, ScrollView, ActivityIndicator, StyleSheet } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { AvatarPerfil } from '@/components/shared/Header'
+import { AccionesHeader } from '@/components/shared/Header'
 import { GrillaGestor } from '@/components/tenis/GrillaGestor'
 import { ComprobantesPendientes } from '@/components/tenis/ComprobantesPendientes'
 import { Sanciones } from '@/components/tenis/Sanciones'
@@ -78,7 +78,7 @@ export default function CanchasScreen() {
           <Text style={s.labelHeader}>SUBCOMISIÓN · TENIS</Text>
           <Text style={s.titulo}>Canchas</Text>
         </View>
-        <AvatarPerfil />
+        <AccionesHeader />
       </View>
       <View style={s.separador} />
       {cuerpo}
