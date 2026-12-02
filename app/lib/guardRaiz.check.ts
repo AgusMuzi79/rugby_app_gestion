@@ -29,11 +29,13 @@ caso('cada rol va al mismo inicio que el mapa que reemplazó (_layout.tsx)', () 
     subcomision: '/(subcomision)/diario', coordinador: '/(coordinador)/diario',
     entrenador: '/(entrenador)/diario', manager: '/(manager)/diario',
     admin: '/(admin)/usuarios', secretaria: '/(secretaria)/diario',
-    porteria: '/(porteria)/scanner', canchero: '/(porteria)/scanner', buffet: '/(porteria)/scanner',
+    porteria: '/(porteria)/scanner', buffet: '/(porteria)/scanner',
+    // Canchero (2026-12-02): only the tennis tab, which has its own QR scan button.
+    canchero: '/(porteria)/tenis',
     cliente_gimnasio: '/(cliente-gimnasio)/carnet', socio: '/(socio)/carnet', tutor: '/(tutor)/carnet',
     // T23: sólo toma asistencia, entra directo a la lista.
     colaborador: '/(colaborador)/asistencia',
-    // Lector de la pileta: mismo scanner que canchero.
+    // Lector de la pileta: el scanner atendido (cámara trasera).
     pileta: '/(porteria)/scanner',
   }
   for (const [rol, ruta] of Object.entries(antes)) {
