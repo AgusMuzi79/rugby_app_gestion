@@ -9,12 +9,12 @@ import { colors, fonts } from '@/constants/theme'
 import { ROL_RUTA_INICIAL } from '@/constants/roles'
 import { useAuthStore } from '@/stores/authStore'
 import { useBandejaStore } from '@/lib/bandejaStore'
-import { fechaRelativa, type ItemBandeja } from '@/lib/bandeja'
+import { fechaRelativa, idsSinLeer, type ItemBandeja } from '@/lib/bandeja'
 import { ErrorCarga } from '@/components/shared/ErrorCarga'
 
 // Bandeja de notificaciones (ruta raíz /bandeja, fuera de los grupos de rol:
 // se abre desde la campana de cualquier rol y al tocar un push). Lista los
-// últimos 50 avisos; al abrirla se marcan todos como leídos, pero el punto de
+// últimos 50 avisos; al abrirla se marcan como leídos los que se muestran, pero el punto de
 // "no leída" se sigue viendo en los que estaban sin leer al entrar.
 
 const VACIO = 'No tenés notificaciones todavía. Acá vas a ver los avisos que te mande el club.'
@@ -28,7 +28,7 @@ export default function BandejaScreen() {
   const error    = useBandejaStore(s => (s.userId === userId ? s.error : null))
   const cargadoAt = useBandejaStore(s => (s.userId === userId ? s.cargadoAt : null))
   const cargar   = useBandejaStore(s => s.cargar)
-  const marcarTodasLeidas = useBandejaStore(s => s.marcarTodasLeidas)
+  const marcarLeidas = useBandejaStore(s => s.marcarLeidas)
 
   // Ids sin leer al abrir (y los que lleguen al refrescar): conservan el punto.
   const [sinLeerAlAbrir, setSinLeerAlAbrir] = useState<ReadonlySet<string>>(new Set())
@@ -37,13 +37,15 @@ export default function BandejaScreen() {
 
   const leerYMarcar = useCallback(async () => {
     await cargar({ forzar: true })
-    const nuevos = useBandejaStore.getState().items.filter(it => !it.leida_at).map(it => it.id)
+    // Se marcan sólo las filas que se van a mostrar: una que llegue después
+    // queda sin leer hasta que se vea.
+    const vistos = idsSinLeer(useBandejaStore.getState().items)
     setAhora(new Date())
-    if (nuevos.length > 0) {
-      setSinLeerAlAbrir(prev => new Set([...prev, ...nuevos]))
-      await marcarTodasLeidas()
+    if (vistos.length > 0) {
+      setSinLeerAlAbrir(prev => new Set([...prev, ...vistos]))
+      await marcarLeidas(vistos)
     }
-  }, [cargar, marcarTodasLeidas])
+  }, [cargar, marcarLeidas])
 
   useEffect(() => {
     if (userId) void leerYMarcar()

@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import {
   etiquetaBadge, fechaRelativa, contarNoLeidas, marcarLeidasLocal, debeRecargar,
+  idsSinLeer, aplicarMarcadas, desmarcarLocal, accionCarga,
   rutaLibreDelGuard, esDestinoDeRol, LIMITE_BANDEJA, RECARGA_MIN_MS, RUTA_BANDEJA,
   type ItemBandeja,
 } from './bandeja'
@@ -102,14 +103,40 @@ caso('no leídas: cuenta las que no tienen leida_at', () => {
   assert.equal(contarNoLeidas([]), 0)
 })
 
-caso('marcar local: todas quedan leídas, las ya leídas no cambian', () => {
-  const antes = [item('a', false), item('b', true)]
-  const despues = marcarLeidasLocal(antes, '2026-12-01T21:00:00.000Z')
-  assert.equal(contarNoLeidas(despues), 0)
+caso('ids sin leer: sólo los que no tienen leida_at, en orden', () => {
+  assert.deepEqual(idsSinLeer([item('a', false), item('b', true), item('c', false)]), ['a', 'c'])
+  assert.deepEqual(idsSinLeer([]), [])
+})
+
+caso('marcar local: sólo los ids pedidos, las ya leídas no cambian', () => {
+  const antes = [item('a', false), item('b', true), item('c', false)]
+  const despues = marcarLeidasLocal(antes, ['a', 'b'], '2026-12-01T21:00:00.000Z')
   assert.equal(despues[0].leida_at, '2026-12-01T21:00:00.000Z')
   assert.equal(despues[1].leida_at, antes[1].leida_at)
+  // una fila que llegó después y nadie vio sigue sin leer
+  assert.equal(despues[2].leida_at, null)
   // no muta el original
   assert.equal(antes[0].leida_at, null)
+})
+
+caso('aplicar marcadas: una lectura vieja no despinta lo marcado, y no toca lo nuevo', () => {
+  const marcadas = new Map([['a', '2026-12-01T21:00:00.000Z']])
+  const leidas = aplicarMarcadas([item('a', false), item('nueva', false)], marcadas)
+  assert.equal(leidas[0].leida_at, '2026-12-01T21:00:00.000Z')
+  assert.equal(leidas[1].leida_at, null)
+  assert.equal(contarNoLeidas(leidas), 1)
+})
+
+caso('aplicar marcadas: sin marcadas devuelve lo mismo', () => {
+  const items = [item('a', false)]
+  assert.deepEqual(aplicarMarcadas(items, new Map()), items)
+})
+
+caso('desmarcar local: vuelve a no leídas sólo los ids pedidos', () => {
+  const marcadas = marcarLeidasLocal([item('a', false), item('c', false)], ['a', 'c'], '2026-12-01T21:00:00.000Z')
+  const revertidas = desmarcarLocal(marcadas, ['a'])
+  assert.equal(revertidas[0].leida_at, null)
+  assert.equal(revertidas[1].leida_at, '2026-12-01T21:00:00.000Z')
 })
 
 // ─── Recarga ──────────────────────────────────────────────────────────────────
@@ -127,6 +154,22 @@ caso('recarga: dentro del mínimo no carga, salvo forzada', () => {
 caso('recarga: pasado el mínimo carga', () => {
   const t = 1_000_000
   assert.equal(debeRecargar(t, t + RECARGA_MIN_MS, false), true)
+})
+
+caso('acción de carga: forzada con una lectura en vuelo encadena otra', () => {
+  const t = 1_000_000
+  assert.equal(accionCarga({ enVuelo: true, forzar: true, cargadoAt: t, ahora: t + 1 }), 'encadenar')
+})
+
+caso('acción de carga: sin forzar con una lectura en vuelo la espera', () => {
+  assert.equal(accionCarga({ enVuelo: true, forzar: false, cargadoAt: null, ahora: 1 }), 'esperar')
+})
+
+caso('acción de carga: sin lectura en vuelo lee u omite según el mínimo', () => {
+  const t = 1_000_000
+  assert.equal(accionCarga({ enVuelo: false, forzar: false, cargadoAt: t, ahora: t + 1 }), 'omitir')
+  assert.equal(accionCarga({ enVuelo: false, forzar: true, cargadoAt: t, ahora: t + 1 }), 'leer')
+  assert.equal(accionCarga({ enVuelo: false, forzar: false, cargadoAt: null, ahora: t }), 'leer')
 })
 
 caso('límite: la bandeja trae 50', () => {

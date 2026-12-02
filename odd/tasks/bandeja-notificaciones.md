@@ -126,6 +126,14 @@ no Noticias tab. The header is shared by every role.
   `{ guardadas: 4, fallidas: 1 }` assertion; GREEN: bandeja 17, expoPush 17, recordatorio-eventos 14, recordatorio-deuda 28
   casos OK. Remaining follow-up: per-sender coverage gap `R3-entrypoints-sin-cobertura` (the
   Edge Function entrypoints that call the inbox have no automated check).
+- 2026-12-01: app slice review lineage `review-2202aae0787e04ce` approved + acknowledged. Two
+  non-blocking findings fixed (route: delegated writer): (1) the inbox now marks only the ids it
+  showed (`marcar_bandeja_leida(p_ids)`), and a read that started before the marking overrides
+  only those ids (`aplicarMarcadas`, replaces the generation counter), so a row arriving while
+  `/bandeja` is open stays unread; (2) a forced `cargar()` while a read is in flight chains one
+  fresh read after it (`accionCarga` -> `encadenar`) instead of returning the stale one.
+  RED: `npx --yes tsx lib/bandeja.check.ts` exit 1 (`idsSinLeer is not a function`); GREEN:
+  30 casos OK. `npx tsc --noEmit` 0 errors; `npm run test:admin` exit 0.
 
 ## Follow-ups
 - Deep-link each `data.type` to its own screen (today every tap opens `/bandeja`).

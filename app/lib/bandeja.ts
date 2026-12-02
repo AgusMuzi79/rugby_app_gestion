@@ -57,14 +57,51 @@ export function contarNoLeidas(items: readonly ItemBandeja[]): number {
   return items.reduce((n, it) => (it.leida_at ? n : n + 1), 0)
 }
 
-// Actualización optimista de "marcar todas como leídas": no muta el original.
-export function marcarLeidasLocal(items: readonly ItemBandeja[], leidaAt: string): ItemBandeja[] {
-  return items.map(it => (it.leida_at ? it : { ...it, leida_at: leidaAt }))
+export function idsSinLeer(items: readonly ItemBandeja[]): string[] {
+  return items.filter(it => !it.leida_at).map(it => it.id)
+}
+
+// Actualización optimista al marcar como leídas: sólo los ids que la persona
+// vio (una fila que llegó después sigue sin leer). No muta el original.
+export function marcarLeidasLocal(items: readonly ItemBandeja[], ids: readonly string[], leidaAt: string): ItemBandeja[] {
+  const marcar = new Set(ids)
+  return items.map(it => (!it.leida_at && marcar.has(it.id) ? { ...it, leida_at: leidaAt } : it))
+}
+
+// Una lectura que empezó antes de marcar puede traer como no leídas filas que
+// ya se marcaron: se les aplica la marca local, sólo a esos ids.
+export function aplicarMarcadas(items: readonly ItemBandeja[], marcadas: ReadonlyMap<string, string>): ItemBandeja[] {
+  if (marcadas.size === 0) return [...items]
+  return items.map(it => {
+    const leidaAt = marcadas.get(it.id)
+    return !it.leida_at && leidaAt ? { ...it, leida_at: leidaAt } : it
+  })
+}
+
+// Falló el marcado en el servidor: esos ids vuelven a no leídos.
+export function desmarcarLocal(items: readonly ItemBandeja[], ids: readonly string[]): ItemBandeja[] {
+  const desmarcar = new Set(ids)
+  return items.map(it => (desmarcar.has(it.id) && it.leida_at ? { ...it, leida_at: null } : it))
 }
 
 export function debeRecargar(cargadoAt: number | null, ahora: number, forzar: boolean): boolean {
   if (forzar || cargadoAt === null) return true
   return ahora - cargadoAt >= RECARGA_MIN_MS
+}
+
+// Qué hace cargar(): con una lectura en vuelo, una forzada (p. ej. llegó un
+// push) encadena otra lectura después, para no quedarse con datos de antes del
+// push; una no forzada espera la que está en vuelo.
+export type AccionCarga = 'leer' | 'esperar' | 'encadenar' | 'omitir'
+
+export function accionCarga(args: {
+  enVuelo:   boolean
+  forzar:    boolean
+  cargadoAt: number | null
+  ahora:     number
+}): AccionCarga {
+  if (args.enVuelo) return args.forzar ? 'encadenar' : 'esperar'
+  return debeRecargar(args.cargadoAt, args.ahora, args.forzar) ? 'leer' : 'omitir'
 }
 
 // Destino del guard raíz que es el inicio de un rol (no un paso de auth).

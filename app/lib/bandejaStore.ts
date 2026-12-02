@@ -7,7 +7,8 @@ import { supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/authStore'
 import { mensajeErrorCarga } from './errorCarga'
 import {
-  contarNoLeidas, debeRecargar, marcarLeidasLocal, LIMITE_BANDEJA, type ItemBandeja,
+  accionCarga, aplicarMarcadas, contarNoLeidas, desmarcarLocal, marcarLeidasLocal,
+  LIMITE_BANDEJA, type ItemBandeja,
 } from './bandeja'
 
 interface BandejaState {
@@ -18,7 +19,8 @@ interface BandejaState {
   error:     string | null
   cargadoAt: number | null
   cargar:    (opciones?: { forzar?: boolean }) => Promise<void>
-  marcarTodasLeidas: () => Promise<void>
+  // Marca como leídas exactamente las filas que la persona vio.
+  marcarLeidas: (ids: readonly string[]) => Promise<void>
   reset:     () => void
 }
 
@@ -26,18 +28,25 @@ const VACIO = {
   userId: null, items: [], noLeidas: 0, cargando: false, error: null, cargadoAt: null,
 } satisfies Partial<BandejaState>
 
-// Una sola lectura en vuelo por cuenta: quien llama mientras tanto espera la misma.
-let enVuelo: { userId: string; promesa: Promise<void> } | null = null
-// Sube con cada "marcar todas": una lectura que empezó antes y termina después
-// no vuelve a pintar como no leídas filas que ya se marcaron.
-let marcadoGen = 0
+// Una sola lectura en vuelo por cuenta: quien llama sin forzar espera la misma;
+// una forzada encadena una única lectura nueva después (`encadenada`), que
+// comparten todas las forzadas que lleguen mientras tanto.
+interface LecturaEnVuelo {
+  userId:     string
+  promesa:    Promise<void>
+  encadenada: Promise<void> | null
+}
+let enVuelo: LecturaEnVuelo | null = null
+// Ids marcados como leídos en esta sesión (id -> leida_at local): una lectura
+// que empezó antes de marcar y termina después no los vuelve a pintar como no
+// leídos. Sólo esos ids: una fila nueva que nadie vio sigue sin leer.
+let marcadas = new Map<string, string>()
 
 function usuarioActual(): string | null {
   return useAuthStore.getState().session?.user?.id ?? null
 }
 
 async function leer(userId: string): Promise<void> {
-  const genAlEmpezar = marcadoGen
   useBandejaStore.setState({ cargando: true })
   try {
     // La tabla todavía no está en database.types.ts (los tipos de producción
@@ -55,8 +64,8 @@ async function leer(userId: string): Promise<void> {
       useBandejaStore.setState({ error: mensajeErrorCarga('las notificaciones', error) })
       return
     }
-    let items = ((data ?? []) as ItemBandeja[]).map(it => ({ ...it, data: it.data ?? {}, cuerpo: it.cuerpo ?? '' }))
-    if (marcadoGen !== genAlEmpezar) items = marcarLeidasLocal(items, new Date().toISOString())
+    const crudos = ((data ?? []) as ItemBandeja[]).map(it => ({ ...it, data: it.data ?? {}, cuerpo: it.cuerpo ?? '' }))
+    const items = aplicarMarcadas(crudos, marcadas)
     useBandejaStore.setState({
       userId, items, noLeidas: contarNoLeidas(items), error: null, cargadoAt: Date.now(),
     })
@@ -69,6 +78,14 @@ async function leer(userId: string): Promise<void> {
   }
 }
 
+function lanzarLectura(userId: string): Promise<void> {
+  const promesa: Promise<void> = leer(userId).finally(() => {
+    if (enVuelo?.promesa === promesa) enVuelo = null
+  })
+  enVuelo = { userId, promesa, encadenada: null }
+  return promesa
+}
+
 export const useBandejaStore = create<BandejaState>((set, get) => ({
   ...VACIO,
 
@@ -76,37 +93,51 @@ export const useBandejaStore = create<BandejaState>((set, get) => ({
     const userId = usuarioActual()
     if (!userId) { get().reset(); return }
     if (get().userId !== userId) set({ ...VACIO, userId })
-    if (enVuelo?.userId === userId) return enVuelo.promesa
-    if (!debeRecargar(get().cargadoAt, Date.now(), !!opciones?.forzar)) return
-    const promesa = leer(userId).finally(() => {
-      if (enVuelo?.promesa === promesa) enVuelo = null
-    })
-    enVuelo = { userId, promesa }
-    return promesa
+    const actual = enVuelo?.userId === userId ? enVuelo : null
+    switch (accionCarga({
+      enVuelo: !!actual, forzar: !!opciones?.forzar, cargadoAt: get().cargadoAt, ahora: Date.now(),
+    })) {
+      case 'omitir':
+        return
+      case 'esperar':
+        return actual!.promesa
+      case 'encadenar':
+        // La lectura en vuelo puede haber salido antes del push: otra después.
+        actual!.encadenada ??= actual!.promesa.then(() => {
+          if (usuarioActual() !== userId) return
+          // Si otra lectura arrancó al terminar la anterior, ya es posterior.
+          return enVuelo?.userId === userId ? enVuelo.promesa : lanzarLectura(userId)
+        })
+        return actual!.encadenada
+      case 'leer':
+        return lanzarLectura(userId)
+    }
   },
 
-  marcarTodasLeidas: async () => {
+  marcarLeidas: async (ids) => {
     const userId = usuarioActual()
     const previo = get()
-    if (!userId || previo.userId !== userId || previo.noLeidas === 0) return
-    marcadoGen++
-    set({ items: marcarLeidasLocal(previo.items, new Date().toISOString()), noLeidas: 0 })
+    if (!userId || previo.userId !== userId || ids.length === 0) return
+    const leidaAt = new Date().toISOString()
+    for (const id of ids) marcadas.set(id, leidaAt)
+    const items = marcarLeidasLocal(previo.items, ids, leidaAt)
+    set({ items, noLeidas: contarNoLeidas(items) })
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { error } = await (supabase as any).rpc('marcar_bandeja_leida')
+      const { error } = await (supabase as any).rpc('marcar_bandeja_leida', { p_ids: ids })
       if (error) throw error
     } catch (e) {
-      // Falló: el contador vuelve a lo que el servidor tiene; la próxima
-      // carga lo resincroniza.
+      // Falló: esos ids vuelven a no leídos; la próxima carga resincroniza.
       console.warn('[bandeja] marcar leídas:', e)
-      if (usuarioActual() === userId && get().noLeidas === 0) {
-        set({ items: previo.items, noLeidas: previo.noLeidas })
-      }
+      if (usuarioActual() !== userId) return
+      for (const id of ids) marcadas.delete(id)
+      const revertidos = desmarcarLocal(get().items, ids)
+      set({ items: revertidos, noLeidas: contarNoLeidas(revertidos) })
     }
   },
 
   reset: () => {
-    marcadoGen++
+    marcadas = new Map()
     set({ ...VACIO })
   },
 }))
