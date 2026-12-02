@@ -41,7 +41,7 @@ no Noticias tab. The header is shared by every role.
   Route: delegated (writer trigger, new multi-file backend unit).
 - [x] T2 Wire every push sender to the inbox (9 senders, recipient ids kept).
   Route: delegated (writer trigger: 9+ non-trivial files).
-- [ ] T3 App: bell, badge, inbox screen, push-tap opens inbox.
+- [x] T3 App: bell, badge, inbox screen, push-tap opens inbox.
   Route: delegated (writer trigger: 4+ files).
 - [ ] T4 Docs (CLAUDE.md, estado-supabase/estado-expo) and deploy notes.
 
@@ -93,5 +93,35 @@ no Noticias tab. The header is shared by every role.
   recordatorio-eventos 14, recordatorio-deuda 28 casos OK. Entrypoints re-type-checked with
   `tsc --strict` + Deno shim: only the pre-existing errors.
 
+- 2026-12-01: T3 done (route: delegated writer). `app/lib/bandeja.ts` (badge label, relative
+  date, unread count, optimistic mark, 15 s reload throttle, guard bypass predicate) +
+  `bandeja.check.ts` (wired into `test:admin`); `app/lib/bandejaStore.ts` (zustand: last 50 own
+  rows, one in-flight read per account, `marcar_bandeja_leida` with optimistic update and revert on
+  error, reset on account change/logout); `CampanaBandeja` (44x44, Feather `bell`, `rojoUrgente`
+  badge with `blanco` text, already AA in `contraste.check.ts`; refresh on mount, foreground and
+  received push); `AccionesHeader` (bell + avatar) used by `Header` and the 6 screens with their
+  own header; header title/club name now single-line with `adjustsFontSizeToFit`.
+  Route `/bandeja` is root-level (`app/app/bandeja.tsx`): the root navigator is `<Slot />`
+  (StackRouter), so `router.push` keeps history and the screen uses the repo's VOLVER bar
+  (`router.back()`, fallback to the role home). The root guard would bounce `/bandeja` to the
+  role home (`yaEstaEnDestino` only accepts the role group), so `_layout.tsx` skips the redirect
+  when on `/bandeja` and the destination is a role home (`rutaLibreDelGuard`); pending auth steps
+  (terms, mail, restricted, login) still redirect. Push tap: `addNotificationResponseReceivedListener`
+  + `getLastNotificationResponse()` on cold start (then `clearLastNotificationResponse()`, deduped
+  by request identifier, default action only) set a pending flag; the app navigates only when
+  there is a session and the guard already placed the user in their role group; without a session
+  the pending tap is dropped. expo-notifications is imported dynamically and skipped on web/Expo Go
+  (same as `lib/notifications.ts`). No native build needed.
+  RED: `npx --yes tsx lib/bandeja.check.ts` exit 1 (`Cannot find module './bandeja'`); GREEN:
+  23 casos OK. `npx tsc --noEmit` (app/): 0 errors before, 0 after. `npm run test:admin` exit 0;
+  `lib/guardRaiz.check.ts` 16 casos ok. Commits `52d433c` (helpers + store + check),
+  `7c0840f` (bell, header, screen, push tap).
+  Not tested on a phone yet (bell/badge, opening from a push with the app closed and open).
+
+## Follow-ups
+- Deep-link each `data.type` to its own screen (today every tap opens `/bandeja`).
+- The inbox screen does not refresh by itself when a push arrives while it is open (pull to
+  refresh does).
+
 ## Next step
-T3.
+T4.
