@@ -1,4 +1,4 @@
--- Migration: 20261209000000_bandeja_notificaciones
+-- Migration: 20261210000000_bandeja_notificaciones
 --
 -- Bandeja de notificaciones (2026-12-01). Cada push que manda la app queda guardado por
 -- destinatario, para leerlo después desde la campana del Header (al lado del avatar de

@@ -26,7 +26,7 @@ no Noticias tab. The header is shared by every role.
   Forecast ~750 authored lines.
 
 ## Scope
-- `supabase/migrations/20261209000000_bandeja_notificaciones.sql`
+- `supabase/migrations/20261210000000_bandeja_notificaciones.sql`
 - `supabase/functions/_shared/bandeja.ts` (+ `.check.ts`)
 - Push senders: `notifications`, `recordatorio-debito`, `aviso-inactividad-gimnasio`,
   `gimnasio-turnos-admin`, `gimnasio-turnos-fijos`, `recordatorio-eventos`,
@@ -60,7 +60,7 @@ no Noticias tab. The header is shared by every role.
 
 ## Progress
 - 2026-12-01: branch `feat/bandeja-notificaciones` from `main` (9d1750d). Push map done.
-- 2026-12-01: T1 done (route: delegated writer). Migration `20261209000000` (not applied),
+- 2026-12-01: T1 done (route: delegated writer). Migration `20261210000000` (not applied),
   `_shared/bandeja.ts` + `bandeja.check.ts`. RED: check failed with `Cannot find module
   './bandeja.ts'`; GREEN: `npx --yes tsx supabase/functions/_shared/bandeja.check.ts` -> 10 casos OK.
   `SupabaseClient` type-checked against the structural `DbBandeja` with `tsc --strict` (app/).
@@ -76,7 +76,7 @@ no Noticias tab. The header is shared by every role.
   installed: entrypoints type-checked with `tsc --strict` + Deno shim; only pre-existing errors
   (casts in notifications/socios-pagos, `EdgeRuntime`). Commit `61a6a53`.
 - 2026-12-01: duplicate inbox rows on retried sends fixed (route: delegated writer, follow-up of
-  T1/T2). Migration `20261209000000` edited in place (not applied): nullable `clave text`
+  T1/T2). Migration `20261210000000` edited in place (not applied): nullable `clave text`
   (1-200 chars) + non-partial unique index `(usuario_id, clave)`. `guardarEnBandeja` sends rows
   with clave via `upsert(..., { onConflict: 'usuario_id,clave', ignoreDuplicates: true })`
   (ON CONFLICT DO NOTHING) and rows without clave via plain insert. Keys now set:

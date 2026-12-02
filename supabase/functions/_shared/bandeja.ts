@@ -1,5 +1,5 @@
 // Bandeja de notificaciones: cada push que manda la app queda guardado por destinatario en
-// `bandeja_notificaciones` (migración 20261209000000), para leerlo después desde la campana del
+// `bandeja_notificaciones` (migración 20261210000000), para leerlo después desde la campana del
 // Header. Se escribe una fila por perfil destinatario, tenga o no token de push.
 //
 // TypeScript puro: sin globals de Deno ni imports de Supabase. La base se recibe con un tipo

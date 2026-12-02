@@ -491,7 +491,7 @@ async function enviarExpoPush(
 
 // ─── Persistencia en DB ───────────────────────────────────────────────────────
 
-// Bandeja de notificaciones del destinatario (migración 20261209000000): una fila por perfil,
+// Bandeja de notificaciones del destinatario (migración 20261210000000): una fila por perfil,
 // tenga o no token. guardarEnBandeja no lanza: si falla, el push sale igual. `clave` sólo para
 // envíos que se pueden reintentar (evita filas duplicadas).
 async function guardarBandeja(

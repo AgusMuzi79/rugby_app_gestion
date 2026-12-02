@@ -162,6 +162,6 @@ Llamada desde `app/lib/notifications.ts` via `supabase.rpc('register_push_token'
 
 ## Bandeja de notificaciones (2026-12-01, `feat/bandeja-notificaciones`, sin aplicar)
 
-- Migración `20261209000000_bandeja_notificaciones.sql`: tabla `bandeja_notificaciones` (usuario_id → profiles, tipo, titulo, cuerpo, data jsonb, clave, leida_at, created_at); índice único no parcial `(usuario_id, clave)` (PostgREST no manda el WHERE de un índice parcial en `ON CONFLICT`); RLS sólo SELECT propio; escrituras sólo service_role; RPC `marcar_bandeja_leida(p_ids uuid[] default null)`; `purgar_bandeja(p_dias default 90)` sólo service_role, cron comentado.
+- Migración `20261210000000_bandeja_notificaciones.sql`: tabla `bandeja_notificaciones` (usuario_id → profiles, tipo, titulo, cuerpo, data jsonb, clave, leida_at, created_at); índice único no parcial `(usuario_id, clave)` (PostgREST no manda el WHERE de un índice parcial en `ON CONFLICT`); RLS sólo SELECT propio; escrituras sólo service_role; RPC `marcar_bandeja_leida(p_ids uuid[] default null)`; `purgar_bandeja(p_dias default 90)` sólo service_role, cron comentado.
 - `_shared/bandeja.ts`: `guardarEnBandeja(db, entradas)` en chunks de 500, upsert `ignoreDuplicates` para filas con clave e insert para el resto; si un chunk falla reintenta fila por fila; nunca lanza. Todas las funciones que mandan push lo llaman antes de enviar.
 - Distinta de `notificaciones` / `notificaciones_destinatarios`, que siguen siendo el feed de la Crónica del cuerpo técnico.
