@@ -8,21 +8,25 @@ import {
   type Cancha, type TipoBloque, type TipoBloqueDef,
 } from '@/lib/tenis'
 import {
-  canchasDestino, resumenBloques, type BloqueEditable, type ModoBloque, type ResultadoBloque,
+  DIAS_SEMANA_CORTOS, alternarDia, atajoActivo, canchasDestino, diasAtajo, payloadBloquesFijos, payloadBloqueosPuntuales,
+  pideConfirmarBloqueos, resumenBloquesFijos, resumenBloqueosPuntuales, textoConfirmarBloqueos, validarRangoBloqueo,
+  type BloqueEditable, type ModoBloque,
 } from '@/lib/tenisGestion'
 import { Aviso, BarraModal, Boton, Chip, estilosTenis } from './ui'
 
 // Bloques del gestor. Fijo: todas las semanas un día y horario, con fecha de
 // fin opcional (academia, profes). Puntual: un rato de un día (lluvia,
 // mantenimiento); cancela las reservas que pisa y les avisa. Uno nuevo se
-// puede cargar en varias canchas a la vez: TODAS (o elegirlas todas) es un solo
-// bloque de todas las canchas; si no, se crea uno igual en cada cancha elegida.
-// Editar un bloque existente (fijo o puntual) sigue siendo de una cancha (o de
-// todas); editar un puntual también cancela las reservas que pase a pisar.
-
-const DIAS = ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB', 'DOM']
+// puede cargar en varias canchas y varios días a la vez (fijo: días de la
+// semana; puntual: rango de fechas), en un solo pedido que crea todo o nada:
+// TODAS (o elegirlas todas) es un solo bloque de todas las canchas por día; si
+// no, uno en cada cancha elegida. Editar un bloque existente (fijo o puntual)
+// sigue siendo de un día y una cancha (o todas); editar un puntual también
+// cancela las reservas que pase a pisar.
 
 export type { ModoBloque }
+
+type Guardado = { ok: true; canceladas: number; creados: number | null } | { ok: false; mensaje: string }
 export { bloqueDesdeItem, modoBloqueItem } from '@/lib/tenisGestion'
 
 export function EditorBloque({ modo, fecha, canchas, tipos = TIPOS_BLOQUE_DEFECTO, inicial, canchaInicial = null, horaInicial, onCerrar, onGuardado }: {
@@ -46,12 +50,15 @@ export function EditorBloque({ modo, fecha, canchas, tipos = TIPOS_BLOQUE_DEFECT
     const c = inicial ? inicial.cancha_id : canchaInicial
     return c ? [c] : []
   })
-  const [dia,    setDia]    = useState(inicial?.dia_semana ?? diaSemanaIso(fecha))
+  // Días de la semana (fijo); editando, uno solo.
+  const [dias,   setDias]   = useState<number[]>(() => [inicial?.dia_semana ?? diaSemanaIso(fecha)])
   const [desde,  setDesde]  = useState(inicial?.hora_desde ?? horaInicial ?? '')
   const [hasta,  setHasta]  = useState(inicial?.hora_hasta ?? '')
   const [vigDesde, setVigDesde] = useState(inicial?.vigente_desde ?? fecha)
   const [vigHasta, setVigHasta] = useState(inicial?.vigente_hasta ?? '')
   const [dia1,   setDia1]   = useState(inicial?.fecha ?? fecha)
+  // Puntual nuevo: último día del rango (por defecto, el mismo "desde").
+  const [diaFin, setDiaFin] = useState(inicial?.fecha ?? fecha)
   const [guardando, setGuardando] = useState(false)
   // Synchronous guard: a double tap must not create the blocks twice.
   const enCurso = useRef(false)
@@ -71,8 +78,32 @@ export function EditorBloque({ modo, fecha, canchas, tipos = TIPOS_BLOQUE_DEFECT
     opcionesTipo.push({ clave: inicial.tipo, nombre: inicial.tipo, color: '', sistema: false, activo: false, orden: 0 })
   }
 
+  function tocarDia(d: number) {
+    setDias(ds => (editando ? [d] : alternarDia(ds, d)))
+  }
+  // "Hasta" sigue a "desde" mientras la gestora no lo cambie.
+  function cambiarDia1(t: string) {
+    if (diaFin === dia1) setDiaFin(t)
+    setDia1(t)
+  }
+
   const destinos = canchasDestino(elegidas, canchas)
   const nombreCancha = (id: string | null) => (id === null ? 'TODAS' : canchas.find(c => c.id === id)?.nombre ?? '')
+  const nombresDestino = destinos.includes(null) ? null : destinos.map(nombreCancha)
+  const atajo = atajoActivo(dias)
+  const resumenFijo = !editando && modo === 'fijo' ? resumenBloquesFijos(nombresDestino, dias) : null
+  const resumenPuntual = !editando && modo === 'puntual' ? resumenBloqueosPuntuales(nombresDestino, dia1.trim(), diaFin.trim()) : null
+  const resumenNuevo = resumenFijo ?? resumenPuntual
+  // "Se crean 10 bloques: canchas 04, 05 · LUN a VIE." (o el aviso si falta elegir días).
+  const textoResumen = !resumenNuevo?.texto ? '' : resumenNuevo.cantidad > 0 ? `${resumenNuevo.texto}.` : resumenNuevo.texto
+
+  // Confirmación antes de bloquear varios días (cancela reservas y avisa).
+  const confirmar = (texto: string) => new Promise<boolean>(resolve => {
+    Alert.alert('¿Crear los bloqueos?', texto, [
+      { text: 'Cancelar', style: 'cancel', onPress: () => resolve(false) },
+      { text: 'Crear', style: 'destructive', onPress: () => resolve(true) },
+    ], { cancelable: true, onDismiss: () => resolve(false) })
+  })
 
   async function guardar() {
     if (enCurso.current) return
@@ -85,50 +116,74 @@ export function EditorBloque({ modo, fecha, canchas, tipos = TIPOS_BLOQUE_DEFECT
     const rango = validarRangoHorario(desdeN, hastaN)
     if (rango) { setError(rango); return }
     const fin = vigHasta.trim()
+    const desdeF = dia1.trim()
+    const hastaF = diaFin.trim()
     if (modo === 'fijo') {
+      if (dias.length === 0) { setError('Elegí al menos un día de la semana.'); return }
       if (!esFechaValida(vigDesde)) { setError('Revisá la fecha "desde" (AAAA-MM-DD).'); return }
       if (fin && !esFechaValida(fin)) { setError('Revisá la fecha de fin (AAAA-MM-DD).'); return }
       if (fin && fin < vigDesde) { setError(`La fecha de fin (${fin}) es anterior a la de inicio (${vigDesde}). Revisá el año.`); return }
-    } else if (!esFechaValida(dia1)) { setError('Revisá la fecha (AAAA-MM-DD).'); return }
+    } else if (editando) {
+      if (!esFechaValida(desdeF)) { setError('Revisá la fecha (AAAA-MM-DD).'); return }
+    } else {
+      const errRango = validarRangoBloqueo(desdeF, hastaF)
+      if (errRango) { setError(errRango); return }
+    }
     setError(null)
 
-    // Una cancha por vez (o una fila de TODAS); cada resultado se informa aparte.
     enCurso.current = true
     setGuardando(true)
-    const resultados: ResultadoBloque[] = []
-    let canceladas = 0
     try {
-    for (const canchaId of editando ? [elegidas[0] ?? null] : destinos) {
-      let r: Awaited<ReturnType<typeof accionesTenis.bloqueGuardar>> | Awaited<ReturnType<typeof accionesTenis.bloqueoPuntual>>
+      // Varios días de bloqueo puntual: confirmar antes (cancela reservas y avisa).
+      if (resumenPuntual && pideConfirmarBloqueos(resumenPuntual.dias)) {
+        if (!(await confirmar(textoConfirmarBloqueos(resumenPuntual.texto)))) return
+      }
+      let r: Guardado
       try {
-      r = modo === 'fijo'
-        ? await accionesTenis.bloqueGuardar({
-            id: inicial?.id, cancha_id: canchaId, tipo, titulo: titulo.trim(), dia_semana: dia,
-            hora_desde: desdeN, hora_hasta: hastaN, vigente_desde: vigDesde, vigente_hasta: fin || null,
-          })
-        : await accionesTenis.bloqueoPuntual({
-            id: inicial?.id, canchaId, desde: isoArgentina(dia1, desdeN), hasta: isoArgentina(dia1, hastaN), tipo, titulo: titulo.trim(),
-          })
+        r = await guardarEnServidor(desdeN, hastaN, fin, desdeF, hastaF)
       } catch {
         r = { ok: false, mensaje: 'No se pudo guardar. Revisá la conexión e intentá de nuevo.' }
       }
-      if (r.ok && r.data && 'canceladas' in r.data) canceladas += r.data.canceladas
-      resultados.push({ cancha: nombreCancha(canchaId), ok: r.ok, mensaje: r.ok ? undefined : r.mensaje })
-    }
+      // Nada guardado (todo o nada): el error queda en el formulario para corregir y reintentar.
+      if (!r.ok) { setError(r.mensaje); return }
+      const avisoCanceladas = r.canceladas > 0
+        ? `Se cancelaron ${r.canceladas} ${r.canceladas === 1 ? 'reserva' : 'reservas'} y se avisó a los jugadores.`
+        : null
+      const creados = r.creados !== null && r.creados > 1 ? `Se crearon ${r.creados} bloques.` : null
+      if (creados || avisoCanceladas) {
+        Alert.alert(editando ? 'Bloque guardado' : modo === 'fijo' ? 'Bloques guardados' : 'Bloqueo guardado',
+          [creados, avisoCanceladas].filter(Boolean).join('\n\n'))
+      }
+      onGuardado()
     } finally {
       enCurso.current = false
       setGuardando(false)
     }
+  }
 
-    const resumen = resumenBloques(resultados)
-    // Nada guardado: el error queda en el formulario para corregir y reintentar.
-    if (resumen?.ninguno) { setError(resultados.length === 1 ? resultados[0].mensaje ?? resumen.texto : resumen.texto); return }
-    const avisoCanceladas = canceladas > 0
-      ? `Se cancelaron ${canceladas} ${canceladas === 1 ? 'reserva' : 'reservas'} y se avisó a los jugadores.`
-      : null
-    if (resumen) Alert.alert(resumen.titulo, [resumen.texto, avisoCanceladas].filter(Boolean).join('\n\n'))
-    else if (avisoCanceladas) Alert.alert(editando ? 'Bloque guardado' : 'Bloqueo guardado', avisoCanceladas)
-    onGuardado()
+  // Editar: un bloque, como siempre. Nuevo: un solo pedido con todas las canchas y días.
+  async function guardarEnServidor(desdeN: string, hastaN: string, fin: string, desdeF: string, hastaF: string): Promise<Guardado> {
+    if (editando) {
+      if (modo === 'fijo') {
+        const r = await accionesTenis.bloqueGuardar({
+          id: inicial?.id, cancha_id: elegidas[0] ?? null, tipo, titulo: titulo.trim(), dia_semana: dias[0],
+          hora_desde: desdeN, hora_hasta: hastaN, vigente_desde: vigDesde, vigente_hasta: fin || null,
+        })
+        return r.ok ? { ok: true, canceladas: 0, creados: null } : r
+      }
+      const r = await accionesTenis.bloqueoPuntual({
+        id: inicial?.id, canchaId: elegidas[0] ?? null, desde: isoArgentina(desdeF, desdeN), hasta: isoArgentina(desdeF, hastaN),
+        tipo, titulo: titulo.trim(),
+      })
+      return r.ok ? { ok: true, canceladas: r.data.canceladas, creados: null } : r
+    }
+    const base = { tipo, titulo, hora_desde: desdeN, hora_hasta: hastaN }
+    if (modo === 'fijo') {
+      const r = await accionesTenis.bloquesFijosCrear(payloadBloquesFijos(destinos, { ...base, dias, vigente_desde: vigDesde, vigente_hasta: fin }))
+      return r.ok ? { ok: true, canceladas: 0, creados: r.data.creados } : r
+    }
+    const r = await accionesTenis.bloqueosPuntualesCrear(payloadBloqueosPuntuales(destinos, { ...base, desde: desdeF, hasta: hastaF }))
+    return r.ok ? { ok: true, canceladas: r.data.canceladas, creados: r.data.creados } : r
   }
 
   const input = (valor: string, set: (t: string) => void, placeholder: string, label: string) => (
@@ -169,21 +224,30 @@ export function EditorBloque({ modo, fecha, canchas, tipos = TIPOS_BLOQUE_DEFECT
               <Chip texto="TODAS" activo={elegidas.length === 0} onPress={() => tocarCancha(null)} />
               {canchas.map(c => <Chip key={c.id} texto={c.nombre} activo={elegidas.includes(c.id)} onPress={() => tocarCancha(c.id)} />)}
             </View>
-            {!editando && destinos.length > 1 && (
-              <Text style={estilosTenis.mutedCard}>Se crea un bloque en cada una: {destinos.map(nombreCancha).join(', ')}.</Text>
-            )}
-
             {modo === 'fijo' ? (
               <>
-                <Text style={estilosTenis.label}>DÍA DE LA SEMANA</Text>
+                <Text style={estilosTenis.label}>{editando ? 'DÍA DE LA SEMANA' : 'DÍAS DE LA SEMANA (PODÉS ELEGIR VARIOS)'}</Text>
+                {!editando && (
+                  <View style={estilosTenis.fila}>
+                    <Chip texto="LUN A VIE" activo={atajo === 'lun_vie'} onPress={() => setDias(diasAtajo('lun_vie'))} />
+                    <Chip texto="TODOS" activo={atajo === 'todos'} onPress={() => setDias(diasAtajo('todos'))} />
+                  </View>
+                )}
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={estilosTenis.filaScroll}>
-                  {DIAS.map((d, i) => <Chip key={d} texto={d} activo={dia === i + 1} onPress={() => setDia(i + 1)} />)}
+                  {DIAS_SEMANA_CORTOS.map((d, i) => <Chip key={d} texto={d} activo={dias.includes(i + 1)} onPress={() => tocarDia(i + 1)} />)}
                 </ScrollView>
               </>
-            ) : (
+            ) : editando ? (
               <>
                 <Text style={estilosTenis.label}>FECHA (AAAA-MM-DD)</Text>
                 {input(dia1, setDia1, 'AAAA-MM-DD', 'Fecha del bloqueo')}
+              </>
+            ) : (
+              <>
+                <Text style={estilosTenis.label}>DESDE EL DÍA (AAAA-MM-DD)</Text>
+                {input(dia1, cambiarDia1, 'AAAA-MM-DD', 'Primer día del bloqueo')}
+                <Text style={estilosTenis.label}>HASTA EL DÍA (AAAA-MM-DD, INCLUSIVE)</Text>
+                {input(diaFin, setDiaFin, 'AAAA-MM-DD', 'Último día del bloqueo')}
               </>
             )}
 
@@ -206,6 +270,7 @@ export function EditorBloque({ modo, fecha, canchas, tipos = TIPOS_BLOQUE_DEFECT
                 ? 'Si el bloque pasa a pisar reservas, se cancelan y se avisa a los jugadores.'
                 : 'Las reservas que pisa este bloqueo se cancelan y se avisa a los jugadores.'}</Aviso>
             )}
+            {textoResumen ? <Text style={estilosTenis.mutedCard}>{textoResumen}</Text> : null}
             {error && <Aviso tipo="error">{error}</Aviso>}
             <Boton texto="GUARDAR" onPress={guardar} cargando={guardando} />
           </ScrollView>
