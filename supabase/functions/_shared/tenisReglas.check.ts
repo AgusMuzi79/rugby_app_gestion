@@ -85,6 +85,7 @@ import {
 import {
   configDesdeFila,
   esPerfilGestorTenis,
+  esSubcomisionTenis,
   normalizarWhatsapp,
   textoPushComprobanteSubido,
   textoPushInvitadoReserva,
@@ -905,6 +906,16 @@ await caso('gestión de tenis: admin o subcomisión de tenis, activos (rol o rol
   assert.equal(esPerfilGestorTenis({ rol: 'subcomision', roles: null, deporte: 'rugby', activo: true }), false)
   assert.equal(esPerfilGestorTenis({ rol: 'canchero', roles: ['canchero'], deporte: 'tenis', activo: true }), false)
   assert.equal(esPerfilGestorTenis({ rol: 'admin', roles: ['admin'], deporte: null, activo: false }), false)
+})
+
+await caso('avisos de invitados: sólo subcomisión de tenis activa, no admin', () => {
+  assert.equal(esSubcomisionTenis({ rol: 'admin', roles: ['admin'], deporte: null, activo: true }), false)
+  assert.equal(esSubcomisionTenis({ rol: 'socio', roles: ['socio', 'admin'], deporte: null, activo: true }), false)
+  assert.equal(esSubcomisionTenis({ rol: 'socio', roles: ['socio', 'subcomision'], deporte: 'tenis', activo: true }), true)
+  assert.equal(esSubcomisionTenis({ rol: 'subcomision', roles: null, deporte: 'tenis', activo: true }), true)
+  assert.equal(esSubcomisionTenis({ rol: 'admin', roles: ['admin', 'subcomision'], deporte: 'tenis', activo: true }), true)
+  assert.equal(esSubcomisionTenis({ rol: 'subcomision', roles: null, deporte: 'rugby', activo: true }), false)
+  assert.equal(esSubcomisionTenis({ rol: 'subcomision', roles: null, deporte: 'tenis', activo: false }), false)
 })
 
 await caso('push a la gestión: reserva de invitado confirmada y comprobante subido', () => {
