@@ -28,17 +28,21 @@ const silencio = () => {}
 // Base simulada: registra cada insert / upsert y puede fallar (devolviendo error o lanzando) en el
 // n-ésimo pedido. `tabla` guarda lo que quedaría en la tabla: el upsert con ignoreDuplicates no
 // repite un (usuario_id, clave) que ya existe, igual que el índice único.
-function dbFalsa(opts: { errorEn?: number; lanzaEn?: number } = {}) {
+// `malas`: usuario_id cuya fila rompe el pedido entero que la contiene (p. ej. FK de un perfil
+// borrado a mitad del envío); `explosivas`: igual pero el cliente lanza en vez de devolver error.
+function dbFalsa(opts: { errorEn?: number; lanzaEn?: number; malas?: string[]; explosivas?: string[] } = {}) {
   const inserts: { tabla: string; filas: FilaBandeja[] }[] = []
   const upserts: { tabla: string; filas: FilaBandeja[]; opciones: unknown }[] = []
   const tabla: FilaBandeja[] = []
   let n = 0
   // `registrar` anota el pedido siempre; `aplicar` sólo si no hubo error (la tabla no cambia).
-  const pedido = (registrar: () => void, aplicar: () => void) => {
+  const pedido = (filas: FilaBandeja[], registrar: () => void, aplicar: () => void) => {
     n++
     if (opts.lanzaEn === n) throw new Error('conexión caída')
+    if (filas.some((f) => opts.explosivas?.includes(f.usuario_id))) throw new Error('conexión caída')
     registrar()
-    const error = opts.errorEn === n ? { message: 'violates foreign key' } : null
+    const mala = filas.some((f) => opts.malas?.includes(f.usuario_id))
+    const error = opts.errorEn === n || mala ? { message: 'violates foreign key' } : null
     if (!error) aplicar()
     return Promise.resolve({ error })
   }
@@ -46,10 +50,10 @@ function dbFalsa(opts: { errorEn?: number; lanzaEn?: number } = {}) {
     from(t: string) {
       return {
         insert(filas: FilaBandeja[]) {
-          return pedido(() => inserts.push({ tabla: t, filas }), () => tabla.push(...filas))
+          return pedido(filas, () => inserts.push({ tabla: t, filas }), () => tabla.push(...filas))
         },
         upsert(filas: FilaBandeja[], opciones: { onConflict: string; ignoreDuplicates: boolean }) {
-          return pedido(() => upserts.push({ tabla: t, filas, opciones }), () => {
+          return pedido(filas, () => upserts.push({ tabla: t, filas, opciones }), () => {
             for (const f of filas) {
               const existe = tabla.some((x) => x.usuario_id === f.usuario_id && x.clave !== null && x.clave === f.clave)
               if (!existe) tabla.push(f)
@@ -145,14 +149,45 @@ async function main() {
     assert.deepEqual(r, { guardadas: 0, fallidas: 0 })
   })
 
-  await caso('guardarEnBandeja: un chunk con error cuenta como fallido y sigue con los demás', async () => {
-    const { db, inserts } = dbFalsa({ errorEn: 1 })
+  await caso('guardarEnBandeja: una fila mala en un chunk no tira las demás (reintento fila por fila)', async () => {
+    const { db, inserts, tabla } = dbFalsa({ malas: ['u1'] })
     const logs: unknown[][] = []
+    const entradas = Array.from({ length: 5 }, (_, i) => ({ usuarioId: `u${i}`, titulo: 'T', cuerpo: 'C' }))
+    const r = await guardarEnBandeja(db, entradas, { chunkSize: 3, log: (...a) => logs.push(a) })
+    assert.deepEqual(r, { guardadas: 4, fallidas: 1 })
+    assert.deepEqual(tabla.map((f) => f.usuario_id).sort(), ['u0', 'u2', 'u3', 'u4'])
+    // Chunk [u0,u1,u2] falla, se reintenta de a una (3 pedidos); chunk [u3,u4] sale entero.
+    assert.equal(inserts.length, 1 + 3 + 1)
+    assert.ok(logs.length >= 2, 'se loguea el chunk y la fila que falló')
+  })
+
+  await caso('guardarEnBandeja: el reintento fila por fila respeta upsert (con clave) e insert (sin clave)', async () => {
+    const { db, inserts, upserts, tabla } = dbFalsa({ malas: ['k-mala'] })
+    const r = await guardarEnBandeja(db, [
+      { usuarioId: 'k-ok', titulo: 'T', cuerpo: 'C', clave: 'noticia:1' },
+      { usuarioId: 'k-mala', titulo: 'T', cuerpo: 'C', clave: 'noticia:1' },
+      { usuarioId: 's-ok', titulo: 'T', cuerpo: 'C' },
+    ], { log: silencio })
+    assert.deepEqual(r, { guardadas: 2, fallidas: 1 })
+    assert.equal(upserts.length, 1 + 2, 'chunk con clave + 2 reintentos por upsert')
+    assert.equal(inserts.length, 1)
+    assert.deepEqual(tabla.map((f) => f.usuario_id).sort(), ['k-ok', 's-ok'])
+  })
+
+  await caso('guardarEnBandeja: un chunk que lanza también se reintenta fila por fila', async () => {
+    const { db, tabla } = dbFalsa({ explosivas: ['u2'] })
+    const entradas = Array.from({ length: 4 }, (_, i) => ({ usuarioId: `u${i}`, titulo: 'T', cuerpo: 'C' }))
+    const r = await guardarEnBandeja(db, entradas, { log: silencio })
+    assert.deepEqual(r, { guardadas: 3, fallidas: 1 })
+    assert.deepEqual(tabla.map((f) => f.usuario_id).sort(), ['u0', 'u1', 'u3'])
+  })
+
+  await caso('guardarEnBandeja: un error pasajero del chunk se recupera en el reintento', async () => {
+    const { db, tabla } = dbFalsa({ errorEn: 1 })
     const entradas = Array.from({ length: 3 }, (_, i) => ({ usuarioId: `u${i}`, titulo: 'T', cuerpo: 'C' }))
-    const r = await guardarEnBandeja(db, entradas, { chunkSize: 2, log: (...a) => logs.push(a) })
-    assert.equal(inserts.length, 2)
-    assert.deepEqual(r, { guardadas: 1, fallidas: 2 })
-    assert.equal(logs.length, 1)
+    const r = await guardarEnBandeja(db, entradas, { chunkSize: 2, log: silencio })
+    assert.deepEqual(r, { guardadas: 3, fallidas: 0 })
+    assert.equal(tabla.length, 3)
   })
 
   await caso('guardarEnBandeja: nunca lanza (insert que tira excepción, db rota)', async () => {

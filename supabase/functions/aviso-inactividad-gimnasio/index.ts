@@ -126,16 +126,21 @@ Deno.serve(async (req: Request) => {
   // 5. Bandeja de notificaciones: todos los destinatarios, tengan o no token (no lanza). Quien no
   // tiene token nunca queda marcado como avisado y vuelve a salir cada semana: la clave del
   // episodio (ver claveEpisodio) evita sumarle la misma fila otra vez.
-  const episodioPorSocio = new Map(inactivos.map(s => [
-    s.id,
-    `${s.id}|${ultimoIngreso.get(s.id) ?? 'nunca'}|${s.aviso_inactividad_enviado_at ?? 'no'}`,
-  ]))
-  const entradasBandeja = await Promise.all(destinatarios.map(async d => {
-    const m = armarMensaje(d, '')
-    const clave = await claveEpisodio(d.socioIds.map(id => episodioPorSocio.get(id) ?? id))
-    return { usuarioId: d.profileId, titulo: m.title, cuerpo: m.body, data: m.data, clave }
-  }))
-  await guardarEnBandeja(supabaseAdmin, entradasBandeja)
+  // Todo va en try/catch: armar las entradas (hash con crypto.subtle) no debe frenar el push.
+  try {
+    const episodioPorSocio = new Map(inactivos.map(s => [
+      s.id,
+      `${s.id}|${ultimoIngreso.get(s.id) ?? 'nunca'}|${s.aviso_inactividad_enviado_at ?? 'no'}`,
+    ]))
+    const entradasBandeja = await Promise.all(destinatarios.map(async d => {
+      const m = armarMensaje(d, '')
+      const clave = await claveEpisodio(d.socioIds.map(id => episodioPorSocio.get(id) ?? id))
+      return { usuarioId: d.profileId, titulo: m.title, cuerpo: m.body, data: m.data, clave }
+    }))
+    await guardarEnBandeja(supabaseAdmin, entradasBandeja)
+  } catch (e) {
+    console.error('aviso-inactividad-gimnasio: error guardando la bandeja (el push sale igual):', e)
+  }
 
   // 6. Enviar y marcar sólo a quienes el push salió bien.
   const messages = conToken.flatMap(d =>

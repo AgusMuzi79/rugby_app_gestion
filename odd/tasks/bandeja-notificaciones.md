@@ -117,6 +117,15 @@ no Noticias tab. The header is shared by every role.
   `lib/guardRaiz.check.ts` 16 casos ok. Commits `52d433c` (helpers + store + check),
   `7c0840f` (bell, header, screen, push tap).
   Not tested on a phone yet (bell/badge, opening from a push with the app closed and open).
+- 2026-12-01: backend native review lineage `review-0ce36c38f4000df7` approved and acknowledged.
+  Its two non-blocking findings fixed (route: delegated writer): `aviso-inactividad-gimnasio`
+  builds the inbox entries (episode hash + text) inside try/catch, so an inbox failure never
+  stops the push; `guardarEnBandeja` retries a failed chunk (error or exception) row by row with
+  the same upsert/insert path, so one bad row (e.g. FK of a profile deleted mid-send) no longer
+  drops up to 500 others. RED: the first new bandeja case (one bad row in a chunk) failed its
+  `{ guardadas: 4, fallidas: 1 }` assertion; GREEN: bandeja 17, expoPush 17, recordatorio-eventos 14, recordatorio-deuda 28
+  casos OK. Remaining follow-up: per-sender coverage gap `R3-entrypoints-sin-cobertura` (the
+  Edge Function entrypoints that call the inbox have no automated check).
 
 ## Follow-ups
 - Deep-link each `data.type` to its own screen (today every tap opens `/bandeja`).

@@ -143,23 +143,42 @@ export async function guardarEnBandeja(
     for (let i = 0; i < grupo.length; i += tamano) lotes.push({ chunk: grupo.slice(i, i + tamano), conClave })
   }
 
-  let guardadas = 0
-  let fallidas = 0
-  for (const { chunk, conClave } of lotes) {
+  // Un pedido: null si salió bien, si no el motivo (error devuelto o excepción). Nunca lanza.
+  const escribir = async (filasPedido: FilaBandeja[], conClave: boolean): Promise<unknown> => {
     try {
       const tabla = db.from(BANDEJA_TABLA)
       const { error } = conClave
-        ? await tabla.upsert(chunk, { onConflict: BANDEJA_ON_CONFLICT, ignoreDuplicates: true })
-        : await tabla.insert(chunk)
-      if (error) {
-        log('bandeja: error guardando', chunk.length, 'filas:', error.message ?? error)
-        fallidas += chunk.length
-      } else {
-        guardadas += chunk.length
-      }
+        ? await tabla.upsert(filasPedido, { onConflict: BANDEJA_ON_CONFLICT, ignoreDuplicates: true })
+        : await tabla.insert(filasPedido)
+      return error ? (error.message ?? error) : null
     } catch (e) {
-      log('bandeja: excepción guardando', chunk.length, 'filas:', e)
-      fallidas += chunk.length
+      return e
+    }
+  }
+
+  let guardadas = 0
+  let fallidas = 0
+  for (const { chunk, conClave } of lotes) {
+    const motivo = await escribir(chunk, conClave)
+    if (motivo === null) {
+      guardadas += chunk.length
+      continue
+    }
+    log('bandeja: error guardando', chunk.length, 'filas:', motivo)
+    if (chunk.length === 1) {
+      fallidas++
+      continue
+    }
+    // Una fila mala (p. ej. un perfil borrado a mitad del envío: FK) hace fallar el pedido entero:
+    // se reintenta de a una para guardar las demás.
+    for (const fila of chunk) {
+      const motivoFila = await escribir([fila], conClave)
+      if (motivoFila === null) {
+        guardadas++
+      } else {
+        fallidas++
+        log('bandeja: no se pudo guardar la fila de', fila.usuario_id, ':', motivoFila)
+      }
     }
   }
   return { guardadas, fallidas }
