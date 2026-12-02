@@ -8,20 +8,25 @@
 //                           fuera_de_vista). Devuelve canchas; `items`, la grilla pública: reservas como
 //                           "Reservado" y bloques con su tipo y título, nunca nombres, DNI ni ids
 //                           (itemsPublicos); `ocupados`, lo mismo sin tipo (para la web anterior);
-//                           `reservable` (dentro de anticipacion_dias y abierto) y los turnos libres por
-//                           modalidad, sólo si es reservable (turnosLibresDia: solape, optimizador salvo
-//                           hoy y plazo del invitado). Respeta el horario de ese día de semana
+//                           `reservable` (abierto, dentro de anticipacion_dias y con algún turno dentro de
+//                           la ventana del invitado) y los turnos libres por modalidad, sólo si es
+//                           reservable y sólo los que empiezan hasta ahora + anticipacion_invitado_horas
+//                           (turnosLibresDia: solape, optimizador salvo hoy y plazo del invitado; los
+//                           socios tienen prioridad, migración 20261211000000). Respeta el horario de ese día de semana
 //                           (tenis_horarios; sin fila, el de tenis_config): `horario: {desde, hasta}`
 //                           (null = cerrado). En `config`: la semana (`horarios`), la vista
-//                           (`dias_vista`) y los tipos de bloque (`tipos_bloque`) para la leyenda.
+//                           (`dias_vista`), la ventana del invitado (`anticipacion_invitado_horas`) y los
+//                           tipos de bloque (`tipos_bloque`) para la leyenda.
 //   semana                — { desde, dias? (1–31), modalidad } por día de la vista y por media hora,
 //                           cuántas canchas se pueden reservar: [{fecha, reservable, horario:{desde,
-//                           hasta, abierto}, slots:[{hora, libres, total}]}] (el formato de
-//                           tenis_disponibilidad_semana del socio, con las reglas del invitado).
+//                           hasta, abierto}, slots:[{hora, libres, total, reservable}]}] (el formato de
+//                           tenis_disponibilidad_semana del socio, con las reglas del invitado). Un slot
+//                           después de la ventana del invitado muestra lo libre con reservable = false.
 //                           Límite por IP (LIMITE_CONSULTA_IP).
 //   reservar              — { cancha_id, inicio (ISO), modalidad, titular:{dni,nombre,apellido,email},
 //                           jugadores:[{dni, nombre?, apellido?}], comentario? (hasta 280) } (singles 1,
-//                           dobles 3, sin el titular).
+//                           dobles 3, sin el titular). Fuera de la ventana del invitado:
+//                           fuera_de_anticipacion_invitado (+ `horas`).
 //                           Un jugador cuyo DNI es de un socio activo entra como socio (precio socio o
 //                           carnet, lo resuelve la base); si no, como invitado y necesita nombre y
 //                           apellido (si faltan: jugador_sin_nombre + dni). Guarda el turno 15 min
@@ -75,7 +80,9 @@ import {
   codigoDeError,
   describirTurno,
   dentroDeAnticipacion,
+  dentroDeAnticipacionInvitado,
   dentroDeVista,
+  diaReservableInvitado,
   diasVistaInvitado,
   configDelDia,
   escapeHtml,
@@ -89,10 +96,12 @@ import {
   generarToken,
   hashToken,
   horaInicioReal,
+  horasInvitado,
   horaLocal,
   instanteLocal,
   itemsPublicos,
   jugadoresRequeridos,
+  limiteInvitado,
   linkConfirmacion,
   motivoTenis,
   normalizarDni,
@@ -102,11 +111,12 @@ import {
   pathComprobanteValido,
   sumarDias,
   textoPushComprobanteSubido,
+  textoAnticipacionInvitado,
   textoPushInvitadoReserva,
   tiposBloquePublicos,
   tokenConForma,
   turnosLibresDia,
-  validarTurno,
+  validarTurnoInvitado,
   type ClaveLimite,
   type HorarioSemana,
   type ItemPublico,
@@ -159,9 +169,16 @@ function errorInterno(contexto: string, err: unknown): Response {
   return json({ error: 'Error interno' }, 500)
 }
 
+/** Los socios tienen prioridad: el texto lleva las horas configuradas y `horas` va aparte. */
+function rechazoAnticipacionInvitado(horas: number): Response {
+  const n = horasInvitado(horas)
+  return rechazo('fuera_de_anticipacion_invitado', { motivo: textoAnticipacionInvitado(n), horas: n })
+}
+
 /** Error de una RPC: código de negocio => rechazo; cualquier otro => 500. */
-function errorRpc(contexto: string, err: { code?: string; message?: string }): Response {
+function errorRpc(contexto: string, err: { code?: string; message?: string; details?: string }): Response {
   const codigo = codigoDeError(err)
+  if (codigo === 'fuera_de_anticipacion_invitado') return rechazoAnticipacionInvitado(Number(err.details))
   return codigo ? rechazo(codigo) : errorInterno(contexto, err)
 }
 
@@ -256,7 +273,7 @@ async function handleDisponibilidad(body: Record<string, unknown>): Promise<Resp
   if (!dentroDeVista(fecha, ahora, cfg)) return rechazo('fuera_de_vista')
   // Apertura y cierre de ese día: los turnos libres y el optimizador se miden contra ellos.
   const horario = horarioDelDia(fecha, horarios, cfg)
-  const reservable = horario !== null && dentroDeAnticipacion(fecha, ahora, cfg)
+  const reservable = diaReservableInvitado(fecha, horario, ahora, cfg)
 
   const o = await cargarOcupacion(fecha, fecha)
   if (o instanceof Response) return o
@@ -289,6 +306,8 @@ function configPublica(cfg: TenisConfig, horarios: HorarioSemana[], tipos: TipoB
     singles_min: cfg.singles_min,
     dobles_min: cfg.dobles_min,
     anticipacion_dias: cfg.anticipacion_dias,
+    // Los no socios sólo reservan turnos que empiezan dentro de estas horas.
+    anticipacion_invitado_horas: cfg.anticipacion_invitado_horas,
     dias_vista: diasVistaInvitado(cfg),
     hold_min: cfg.hold_min,
     comprobante_horas_antes: cfg.comprobante_horas_antes,
@@ -304,7 +323,10 @@ function configPublica(cfg: TenisConfig, horarios: HorarioSemana[], tipos: TipoB
   }
 }
 
-/** Turnos libres de una modalidad, uno por cancha y hora (formato `libres` de siempre). */
+/**
+ * Turnos libres de una modalidad, uno por cancha y hora (formato `libres` de siempre). Sólo los
+ * que empiezan dentro de la ventana del invitado: los de más adelante se ven pero no se ofrecen.
+ */
 function turnosLibres(
   fecha: string,
   modalidad: Modalidad,
@@ -315,6 +337,7 @@ function turnosLibres(
 ) {
   const libres: { cancha_id: string; inicio: string; hora: string; hora_real: string }[] = []
   for (const t of turnosLibresDia({ fecha, modalidad, canchaIds, ocupados, ahora, cfg })) {
+    if (!dentroDeAnticipacionInvitado(t.inicio, ahora, cfg)) continue
     for (const cancha_id of t.canchas) {
       libres.push({ cancha_id, inicio: t.inicio.toISOString(), hora: horaLocal(t.inicio), hora_real: horaInicioReal(t.inicio, cfg) })
     }
@@ -336,6 +359,7 @@ async function handleSemana(body: Record<string, unknown>, ip: string | null): P
   if (limite === 'limitado') return rechazo('limitado')
 
   const { fechas, modalidad } = pedido
+  const hastaInvitado = limiteInvitado(ahora, cfg)
   const o = await cargarOcupacion(fechas[0], fechas[fechas.length - 1])
   if (o instanceof Response) return o
 
@@ -345,13 +369,19 @@ async function handleSemana(body: Record<string, unknown>, ip: string | null): P
     const turnos = horario
       ? turnosLibresDia({ fecha, modalidad, canchaIds: o.canchaIds, ocupados: items, ahora, cfg: configDelDia(cfg, horario) })
       : []
+    const enAnticipacion = dentroDeAnticipacion(fecha, ahora, cfg)
     return {
       fecha,
-      reservable: horario !== null && dentroDeAnticipacion(fecha, ahora, cfg),
+      reservable: diaReservableInvitado(fecha, horario, ahora, cfg),
       horario: horario
         ? { desde: horario.desde, hasta: horario.hasta, abierto: true }
         : { desde: cfg.hora_desde.slice(0, 5), hasta: cfg.hora_hasta.slice(0, 5), abierto: false },
-      slots: turnos.map((t) => ({ hora: horaLocal(t.inicio), libres: t.canchas.length, total: o.canchaIds.length })),
+      slots: turnos.map((t) => ({
+        hora: horaLocal(t.inicio),
+        libres: t.canchas.length,
+        total: o.canchaIds.length,
+        reservable: enAnticipacion && t.inicio.getTime() <= hastaInvitado.getTime(),
+      })),
     }
   })
   return json({ ok: true, modalidad, dias })
@@ -383,7 +413,8 @@ async function handleReservar(body: Record<string, unknown>, ip: string | null):
   const cfgDia = Number.isNaN(inicio.getTime())
     ? cfg
     : configDelDia(cfg, horarioDelDia(fechaLocal(inicio), horarios, cfg))
-  const codigoTurno = validarTurno(inicio, modalidad, new Date(), cfgDia)
+  const codigoTurno = validarTurnoInvitado(inicio, modalidad, new Date(), cfgDia)
+  if (codigoTurno === 'fuera_de_anticipacion_invitado') return rechazoAnticipacionInvitado(cfg.anticipacion_invitado_horas)
   if (codigoTurno) return rechazo(codigoTurno)
   const mod = modalidad as Modalidad
 

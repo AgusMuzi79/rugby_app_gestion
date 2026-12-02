@@ -83,6 +83,14 @@ import {
   turnosLibresDia,
 } from './tenisReglas.ts'
 import {
+  dentroDeAnticipacionInvitado,
+  diaReservableInvitado,
+  horasInvitado,
+  limiteInvitado,
+  textoAnticipacionInvitado,
+  validarTurnoInvitado,
+} from './tenisReglas.ts'
+import {
   configDesdeFila,
   esPerfilGestorTenis,
   esSubcomisionTenis,
@@ -346,6 +354,8 @@ const CODIGOS_DB = [
   'turno_seguido',
   // 20261205000000_tenis_tipos_bloque.
   'tipo_bloque_invalido', 'tipo_invalido', 'tipo_duplicado', 'tipo_inexistente', 'tipo_sistema', 'tipo_en_uso',
+  // 20261211000000_tenis_anticipacion_invitado.
+  'fuera_de_anticipacion_invitado',
 ]
 const CODIGOS_FUNCIONES = ['limitado', 'jugador_sin_nombre', 'comprobante_invalido', 'comprobante_no_subido']
 
@@ -783,6 +793,51 @@ await caso('invitados: plazo = el turno menos las horas del comprobante tiene qu
   assert.equal(plazoInvitadoOk(ar('2026-12-01T13:15'), ahora, CFG), false)
   assert.equal(plazoInvitadoOk(ar('2026-12-01T13:30'), ahora, CFG), true)
   assert.equal(plazoInvitadoOk(ar('2026-12-02T08:00'), ahora, CFG), true)
+})
+
+await caso('invitados: sólo turnos que empiezan dentro de las próximas anticipacion_invitado_horas', () => {
+  assert.equal(CFG.anticipacion_invitado_horas, 24)
+  assert.equal(configDesdeFila({}).anticipacion_invitado_horas, 24)
+  assert.equal(configDesdeFila({ anticipacion_invitado_horas: 48 }).anticipacion_invitado_horas, 48)
+  assert.equal(configDesdeFila({ anticipacion_invitado_horas: '48' }).anticipacion_invitado_horas, 24)
+  const ahora = ar('2026-12-01T10:00')
+  assert.equal(limiteInvitado(ahora, CFG).toISOString(), ar('2026-12-02T10:00').toISOString())
+  // Hasta 24 h justas, inclusive.
+  assert.equal(dentroDeAnticipacionInvitado(ar('2026-12-02T09:30'), ahora, CFG), true)
+  assert.equal(dentroDeAnticipacionInvitado(ar('2026-12-02T10:00'), ahora, CFG), true)
+  assert.equal(dentroDeAnticipacionInvitado(ar('2026-12-02T10:30'), ahora, CFG), false)
+  assert.equal(dentroDeAnticipacionInvitado(ar('2026-12-03T10:00'), ahora, { ...CFG, anticipacion_invitado_horas: 48 }), true)
+  // Un valor roto (NaN, 0, fuera de 1–168) usa el default de 24 h.
+  assert.deepEqual([horasInvitado(48), horasInvitado(1), horasInvitado(168)], [48, 1, 168])
+  assert.deepEqual([horasInvitado(0), horasInvitado(169), horasInvitado(1.5), horasInvitado(Number.NaN)], [24, 24, 24, 24])
+  assert.equal(dentroDeAnticipacionInvitado(ar('2026-12-02T10:30'), ahora, { ...CFG, anticipacion_invitado_horas: Number.NaN }), false)
+  assert.equal(dentroDeAnticipacionInvitado(ar('2026-12-01T10:30'), ahora, { ...CFG, anticipacion_invitado_horas: 0 }), true)
+
+  // validarTurnoInvitado: las reglas de siempre primero, después la ventana.
+  assert.equal(validarTurnoInvitado(ar('2026-12-02T09:00'), 'singles', ahora, CFG), null)
+  assert.equal(validarTurnoInvitado(ar('2026-12-02T11:00'), 'singles', ahora, CFG), 'fuera_de_anticipacion_invitado')
+  assert.equal(validarTurnoInvitado(ar('2026-12-04T11:00'), 'singles', ahora, CFG), 'anticipacion')
+  assert.equal(validarTurnoInvitado(ar('2026-12-02T11:10'), 'singles', ahora, CFG), 'horario_invalido')
+
+  // Un día se puede reservar si abre y alguno de sus turnos arranca dentro de la ventana.
+  const horario = { desde: '08:00', hasta: '22:00' }
+  assert.equal(diaReservableInvitado('2026-12-01', horario, ahora, CFG), true)
+  assert.equal(diaReservableInvitado('2026-12-02', horario, ahora, CFG), true)
+  assert.equal(diaReservableInvitado('2026-12-02', { desde: '10:30', hasta: '22:00' }, ahora, CFG), false)
+  assert.equal(diaReservableInvitado('2026-12-03', horario, ahora, CFG), false)
+  assert.equal(diaReservableInvitado('2026-12-03', horario, ahora, { ...CFG, anticipacion_invitado_horas: 48 }), true)
+  assert.equal(diaReservableInvitado('2026-12-02', null, ahora, CFG), false)
+  // La anticipación del socio sigue mandando si la ventana fuese más larga.
+  assert.equal(diaReservableInvitado('2026-12-04', horario, ahora, { ...CFG, anticipacion_invitado_horas: 168 }), false)
+
+  // Texto con las horas configuradas.
+  assert.equal(textoAnticipacionInvitado(24),
+    'Los no socios pueden reservar hasta 24 horas antes del turno. Los socios tienen prioridad.')
+  assert.equal(textoAnticipacionInvitado(1),
+    'Los no socios pueden reservar hasta 1 hora antes del turno. Los socios tienen prioridad.')
+  assert.equal(motivoTenis('fuera_de_anticipacion_invitado'), textoAnticipacionInvitado(24))
+  assert.equal(motivoTenis('fuera_de_anticipacion_invitado', '48'), textoAnticipacionInvitado(48))
+  assert.equal(motivoTenis('fuera_de_anticipacion_invitado', 'x'), textoAnticipacionInvitado(24))
 })
 
 await caso('invitados: items públicos sin nombres, DNI ni ids; bloques con tipo, título y vigencia', () => {

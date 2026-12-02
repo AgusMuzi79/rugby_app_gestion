@@ -29,6 +29,9 @@ export interface TenisConfig {
   max_reservas_dia:        number
   max_activas:             number
   anticipacion_dias:       number
+  // No socios (web): sólo turnos que empiezan dentro de las próximas N horas
+  // (1–168). Los socios reservan con anticipacion_dias.
+  anticipacion_invitado_horas: number
   cancelacion_horas:       number
   // Avisarle a la gestión si un socio cancela con menos de estas horas de
   // anticipación (0 = sin aviso).
@@ -79,6 +82,7 @@ export const CONFIG_DEFECTO: TenisConfig = {
   max_reservas_dia: 1,
   max_activas: 2,
   anticipacion_dias: 2,
+  anticipacion_invitado_horas: 24,
   cancelacion_horas: 3,
   aviso_cancelacion_horas: 3,
   comprobante_horas_antes: 3,
@@ -280,7 +284,7 @@ export function parsearConfig(raw: unknown): TenisConfig {
     'modulo_min', 'margen_inicio_min', 'singles_min', 'dobles_min', 'max_reservas_dia', 'max_activas',
     'anticipacion_dias', 'cancelacion_horas', 'comprobante_horas_antes', 'hold_min', 'precio_socio_single',
     'precio_socio_dobles', 'precio_nosocio_single', 'precio_nosocio_dobles', 'dias_vista',
-    'aviso_cancelacion_horas',
+    'aviso_cancelacion_horas', 'anticipacion_invitado_horas',
   ] as const
   for (const k of numericos) c[k] = numero(raw[k], c[k])
   if (typeof raw.alias_pago === 'string') c.alias_pago = raw.alias_pago
@@ -1196,6 +1200,7 @@ const MENSAJES: Record<string, string> = {
   jugador_no_habilitado:   'Uno de los jugadores no está habilitado para jugar.',
   titular_es_socio:        'El titular es socio: tiene que reservar desde la app.',
   plazo_invitado:          'Ese turno está muy cerca para una reserva de invitado.',
+  fuera_de_anticipacion_invitado: 'Los no socios pueden reservar hasta 24 horas antes del turno. Los socios tienen prioridad.',
   reserva_inexistente:     'No se encontró la reserva.',
   estado_invalido:         'La reserva ya no se puede modificar.',
   reserva_finalizada:      'Ese turno ya terminó.',

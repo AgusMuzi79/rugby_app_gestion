@@ -21,6 +21,8 @@ export interface TenisConfig {
   max_reservas_dia: number
   max_activas: number
   anticipacion_dias: number
+  /** No socios (web): sólo turnos que empiezan dentro de las próximas N horas (1–168). */
+  anticipacion_invitado_horas: number
   cancelacion_horas: number
   comprobante_horas_antes: number
   hold_min: number
@@ -46,6 +48,7 @@ export const TENIS_CONFIG_DEFAULT: TenisConfig = {
   max_reservas_dia: 1,
   max_activas: 2,
   anticipacion_dias: 2,
+  anticipacion_invitado_horas: 24,
   cancelacion_horas: 3,
   comprobante_horas_antes: 3,
   hold_min: 15,
@@ -467,6 +470,7 @@ const MOTIVOS: Record<string, string> = {
   tipo_sistema: 'Los tipos fijos no se pueden cambiar ni borrar.',
   tipo_en_uso: 'Hay bloques con ese tipo: desactivalo en vez de borrarlo.',
   fuera_de_vista: 'Ese día todavía no se puede ver.',
+  fuera_de_anticipacion_invitado: textoAnticipacionInvitado(TENIS_CONFIG_DEFAULT.anticipacion_invitado_horas),
   rango_invalido: 'Revisá las fechas: "hasta" no puede ser antes que "desde" y el rango es de hasta 62 días.',
   hueco_invalido: 'Ese horario dejaría un hueco de menos de una hora en la cancha. Elegí uno pegado a otro turno o con al menos una hora libre.',
   // Sólo Edge Functions.
@@ -486,9 +490,22 @@ function textoTurnoSeguido(nombre: string | null): string {
   return `${nombre || 'Uno de los jugadores'} ya juega en un turno pegado a este. No se pueden jugar dos turnos seguidos.`
 }
 
-/** Texto de un código. `detalle` = DETAIL del error (sólo lo usa turno_seguido: el nombre). */
+/** fuera_de_anticipacion_invitado (20261211000000): con las horas configuradas. */
+export function textoAnticipacionInvitado(horas: number): string {
+  const n = horasInvitado(horas)
+  return `Los no socios pueden reservar hasta ${n} ${n === 1 ? 'hora' : 'horas'} antes del turno. Los socios tienen prioridad.`
+}
+
+/**
+ * Texto de un código. `detalle` = DETAIL del error: el nombre en turno_seguido, las horas en
+ * fuera_de_anticipacion_invitado.
+ */
 export function motivoTenis(codigo: string, detalle?: string | null): string {
   if (codigo === 'turno_seguido') return textoTurnoSeguido(detalle?.trim() || null)
+  if (codigo === 'fuera_de_anticipacion_invitado') {
+    const n = Number(detalle?.trim() || Number.NaN)
+    return textoAnticipacionInvitado(n)
+  }
   return MOTIVOS[codigo] ?? 'No se pudo completar la operación. Probá de nuevo.'
 }
 
@@ -1221,6 +1238,47 @@ export function dentroDeVista(fecha: string, ahora: Date, cfg: TenisConfig): boo
  */
 export function plazoInvitadoOk(inicio: Date, ahora: Date, cfg: TenisConfig): boolean {
   return inicio.getTime() - cfg.comprobante_horas_antes * 60 * MIN > ahora.getTime() + cfg.hold_min * MIN
+}
+
+/** Horas de la ventana del invitado; un valor roto (no entero, fuera de 1–168) usa el default. */
+export function horasInvitado(horas: number): number {
+  return Number.isInteger(horas) && horas >= 1 && horas <= 168
+    ? horas
+    : TENIS_CONFIG_DEFAULT.anticipacion_invitado_horas
+}
+
+/**
+ * Espejo de fuera_de_anticipacion_invitado (tenis_invitado_reservar, 20261211000000): los socios
+ * tienen prioridad y un no socio sólo toma turnos que empiezan hasta ahora + N horas.
+ */
+export function limiteInvitado(ahora: Date, cfg: TenisConfig): Date {
+  return new Date(ahora.getTime() + horasInvitado(cfg.anticipacion_invitado_horas) * 60 * MIN)
+}
+
+export function dentroDeAnticipacionInvitado(inicio: Date, ahora: Date, cfg: TenisConfig): boolean {
+  return inicio.getTime() <= limiteInvitado(ahora, cfg).getTime()
+}
+
+/** validarTurno y, si pasa, la ventana del invitado. null = pasa (la base vuelve a validar). */
+export function validarTurnoInvitado(
+  inicio: Date,
+  modalidad: unknown,
+  ahora: Date,
+  cfg: TenisConfig,
+): CodigoTurno | 'fuera_de_anticipacion_invitado' | null {
+  const codigo = validarTurno(inicio, modalidad, ahora, cfg)
+  if (codigo) return codigo
+  return dentroDeAnticipacionInvitado(inicio, ahora, cfg) ? null : 'fuera_de_anticipacion_invitado'
+}
+
+/**
+ * Un invitado puede reservar ese día: abre, está dentro de anticipacion_dias y su apertura cae
+ * dentro de la ventana (algún turno arranca antes del límite). Los días o los turnos de más
+ * adelante se ven pero no se ofrecen.
+ */
+export function diaReservableInvitado(fecha: string, horario: HorarioDia | null, ahora: Date, cfg: TenisConfig): boolean {
+  if (!horario || !dentroDeAnticipacion(fecha, ahora, cfg)) return false
+  return instanteLocal(fecha, horario.desde).getTime() <= limiteInvitado(ahora, cfg).getTime()
 }
 
 /** `tipo` de una reserva en la grilla pública: todas iguales, sin origen ni dueño. */

@@ -363,6 +363,8 @@ const CODIGOS_CONTRATO = [
   'turno_seguido',
   // 20261205000000_tenis_tipos_bloque.
   'tipo_bloque_invalido', 'tipo_invalido', 'tipo_duplicado', 'tipo_inexistente', 'tipo_sistema', 'tipo_en_uso',
+  // 20261211000000_tenis_anticipacion_invitado.
+  'fuera_de_anticipacion_invitado',
 ]
 
 caso('cada código de la base y de las funciones tiene mensaje propio', () => {
@@ -524,6 +526,15 @@ caso('config: WhatsApp para comprobantes (sin el campo o vacío = null)', () => 
   assert.equal(parsearConfig({ whatsapp_comprobantes: null }).whatsapp_comprobantes, null)
   assert.equal(parsearConfig({ whatsapp_comprobantes: '5492494123456' }).whatsapp_comprobantes, '5492494123456')
   assert.equal(parsearConfig({ whatsapp_comprobantes: 5492494123456 }).whatsapp_comprobantes, null)
+})
+
+caso('config: no socios reservan hasta N horas antes (default 24)', () => {
+  assert.equal(CONFIG_DEFECTO.anticipacion_invitado_horas, 24)
+  assert.equal(parsearConfig({}).anticipacion_invitado_horas, 24)
+  assert.equal(parsearConfig({ anticipacion_invitado_horas: 48 }).anticipacion_invitado_horas, 48)
+  assert.equal(parsearConfig({ anticipacion_invitado_horas: 'x' }).anticipacion_invitado_horas, 24)
+  assert.equal(mensajeErrorTenis({ code: 'P0001', message: 'fuera_de_anticipacion_invitado' }, 'GENERICO'),
+    'Los no socios pueden reservar hasta 24 horas antes del turno. Los socios tienen prioridad.')
 })
 
 caso('check-in: jugador.jugador_id y reserva como resumen staff', () => {
