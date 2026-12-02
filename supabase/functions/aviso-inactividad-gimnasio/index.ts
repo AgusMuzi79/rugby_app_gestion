@@ -123,11 +123,19 @@ Deno.serve(async (req: Request) => {
     return jsonOk({ dry_run: true, ...resumen, muestra_numero_socio: muestra })
   }
 
-  // 5. Bandeja de notificaciones: todos los destinatarios, tengan o no token (no lanza).
-  await guardarEnBandeja(supabaseAdmin, destinatarios.map(d => {
+  // 5. Bandeja de notificaciones: todos los destinatarios, tengan o no token (no lanza). Quien no
+  // tiene token nunca queda marcado como avisado y vuelve a salir cada semana: la clave del
+  // episodio (ver claveEpisodio) evita sumarle la misma fila otra vez.
+  const episodioPorSocio = new Map(inactivos.map(s => [
+    s.id,
+    `${s.id}|${ultimoIngreso.get(s.id) ?? 'nunca'}|${s.aviso_inactividad_enviado_at ?? 'no'}`,
+  ]))
+  const entradasBandeja = await Promise.all(destinatarios.map(async d => {
     const m = armarMensaje(d, '')
-    return { usuarioId: d.profileId, titulo: m.title, cuerpo: m.body, data: m.data }
+    const clave = await claveEpisodio(d.socioIds.map(id => episodioPorSocio.get(id) ?? id))
+    return { usuarioId: d.profileId, titulo: m.title, cuerpo: m.body, data: m.data, clave }
   }))
+  await guardarEnBandeja(supabaseAdmin, entradasBandeja)
 
   // 6. Enviar y marcar sólo a quienes el push salió bien.
   const messages = conToken.flatMap(d =>
@@ -282,6 +290,18 @@ async function fetchPushTokensPorProfile(profileIds: string[]): Promise<Map<stri
 }
 
 // ─── Envío ───────────────────────────────────────────────────────────────────
+
+// Clave de la bandeja para un episodio de inactividad: hash de cada socio del destinatario con su
+// último ingreso y su último aviso marcado. Mientras nada de eso cambie (p. ej. un destinatario sin
+// token, que nunca se marca) la clave es la misma y la corrida semanal no repite la fila. Cambia
+// cuando el socio vuelve a ingresar, cuando un aviso se marcó entregado (re-aviso a los 60 días de
+// quien nunca ingresó) o cuando cambia qué socios agrupa el destinatario.
+async function claveEpisodio(partes: string[]): Promise<string> {
+  const datos = new TextEncoder().encode([...partes].sort().join(';'))
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', datos))
+  const hex = [...hash.slice(0, 16)].map(b => b.toString(16).padStart(2, '0')).join('')
+  return `inactividad:${hex}`
+}
 
 function unirNombres(nombres: string[]): string {
   if (nombres.length <= 1) return nombres[0] ?? ''

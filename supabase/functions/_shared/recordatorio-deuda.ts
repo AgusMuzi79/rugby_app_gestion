@@ -297,6 +297,11 @@ export async function enviarPushRecordatoriosDeuda(
     log?: (...args: unknown[]) => void
     /** Se llama justo antes del primer pedido a Expo (sólo si hay algo para mandar). */
     alIniciarEnvio?: () => void
+    /**
+     * Clave de la bandeja para esta corrida (p. ej. 'deuda:2026-12'): si el mes queda en 'error'
+     * y se reintenta, la bandeja no se duplica.
+     */
+    claveBandeja?: string
   } = {},
 ): Promise<ResumenEnvio> {
   const tokens = await tokensPorProfile(db, recordatorios.map((r) => r.profileId))
@@ -306,7 +311,7 @@ export async function enviarPushRecordatoriosDeuda(
   // guardarEnBandeja no lanza.
   await guardarEnBandeja(db, recordatorios.map((r) => {
     const { title, body } = textoRecordatorio(r.items)
-    return { usuarioId: r.profileId, titulo: title, cuerpo: body, data: DATA_RECORDATORIO_DEUDA }
+    return { usuarioId: r.profileId, titulo: title, cuerpo: body, data: DATA_RECORDATORIO_DEUDA, clave: opciones.claveBandeja }
   }), { log: opciones.log })
 
   const items: PushItem[] = []

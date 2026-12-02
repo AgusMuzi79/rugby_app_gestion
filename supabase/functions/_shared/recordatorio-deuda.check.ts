@@ -56,6 +56,7 @@ function baseSimulada(tablas: Record<string, Fila[]>) {
       select() { return q },
       update(valores: Fila) { actualizacion = valores; return q },
       insert(nuevas: Fila[]) { inserts.push({ tabla, filas: nuevas }); return Promise.resolve({ error: null }) },
+      upsert(nuevas: Fila[]) { inserts.push({ tabla, filas: nuevas }); return Promise.resolve({ error: null }) },
       in(col: string, valores: unknown[]) {
         filtros++
         if (actualizacion && col === 'id') idsActualizados = valores
@@ -355,9 +356,10 @@ async function main() {
     await enviarPushRecordatoriosDeuda(db, [
       { profileId: 'p1', nombreDestinatario: 'Uno', items: [{ socioId: 's1', nombre: 'Uno', propio: true, mesesImpagos: 1, deudaVencida: 10 }] },
       { profileId: 'p2', nombreDestinatario: 'Dos', items: [{ socioId: 's2', nombre: 'Dos', propio: true, mesesImpagos: 2, deudaVencida: 20 }] },
-    ], { fetchImpl: fetchOk(), log: () => {} })
+    ], { fetchImpl: fetchOk(), log: () => {}, claveBandeja: 'deuda:2026-12' })
     const filas = inserts.filter((i) => i.tabla === 'bandeja_notificaciones').flatMap((i) => i.filas)
     assert.deepEqual(filas.map((f) => f.usuario_id), ['p1', 'p2'])
+    assert.ok(filas.every((f) => f.clave === 'deuda:2026-12'), 'clave del mes para no duplicar en un reintento')
     assert.ok(filas.every((f) => f.tipo === 'recordatorio_deuda' && typeof f.titulo === 'string' && f.titulo !== ''))
   })
 

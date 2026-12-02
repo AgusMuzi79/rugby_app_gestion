@@ -75,10 +75,23 @@ no Noticias tab. The header is shared by every role.
   bandeja 10, expoPush 17, recordatorio-eventos 14, recordatorio-deuda 28 casos OK. Deno not
   installed: entrypoints type-checked with `tsc --strict` + Deno shim; only pre-existing errors
   (casts in notifications/socios-pagos, `EdgeRuntime`). Commit `61a6a53`.
-  Known duplicates: retries of a failed send re-insert inbox rows (noticia re-publish after a
-  total push failure, deuda month retry after 'error', tenis 'error' retries) and
-  `aviso-inactividad-gimnasio` re-adds a weekly row for recipients without token (they are
-  never marked as notified).
+- 2026-12-01: duplicate inbox rows on retried sends fixed (route: delegated writer, follow-up of
+  T1/T2). Migration `20261209000000` edited in place (not applied): nullable `clave text`
+  (1-200 chars) + non-partial unique index `(usuario_id, clave)`. `guardarEnBandeja` sends rows
+  with clave via `upsert(..., { onConflict: 'usuario_id,clave', ignoreDuplicates: true })`
+  (ON CONFLICT DO NOTHING) and rows without clave via plain insert. Keys now set:
+  `noticia:<noticiaId>`, `deuda:<YYYY-MM>` (month reserved by recordatorio-deuda),
+  `tenis:<outbox row id>` (tenis-cron: jugadores and gestores outboxes), and
+  `inactividad:<hash>` (aviso-inactividad-gimnasio: sha-256 of each socio of the recipient with
+  its last gym entry and last marked aviso, so the weekly run does not re-add the row for
+  recipients without token; a new entry or a delivered aviso starts a new episode).
+  Not keyed on purpose: recordatorio-eventos (atomic claim, never retried; a re-armed reminder
+  after a date/time change must create a new row), gimnasio turnos (fijos/admin), manual,
+  fichaje, lesion, ausencias, cancelacion, recordatorio-debito, socios-pagos and the direct
+  tenis-gestion / tenis-invitados pushes: none of them retries the same send.
+  RED: new bandeja check cases failed (`CLAVE_MAX` undefined); GREEN: bandeja 14, expoPush 17,
+  recordatorio-eventos 14, recordatorio-deuda 28 casos OK. Entrypoints re-type-checked with
+  `tsc --strict` + Deno shim: only the pre-existing errors.
 
 ## Next step
 T3.

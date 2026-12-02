@@ -9,6 +9,11 @@
 --     título, cuerpo y data del push; tipo = data.type (o 'general'). NO se usan
 --     notificaciones / notificaciones_destinatarios: la Crónica del cuerpo técnico lee
 --     notificaciones por tipo y se llenaría con los avisos de los socios.
+--   · clave (opcional): identifica un aviso entre reintentos (p. ej. 'noticia:<id>',
+--     'deuda:<YYYY-MM>', 'tenis:<id del aviso>'). Índice único NO parcial (usuario_id, clave):
+--     las Edge Functions guardan las filas con clave con ON CONFLICT (usuario_id, clave) DO
+--     NOTHING, así un envío reintentado no duplica la fila. Los NULL son distintos entre sí, así
+--     que las filas sin clave nunca chocan.
 --   · RLS: cada usuario lee sólo sus filas. Sin políticas de insert/update/delete: el único
 --     cambio que hace el usuario es marcar como leídas, vía marcar_bandeja_leida().
 --   · marcar_bandeja_leida(p_ids): marca como leídas las filas no leídas del usuario logueado
@@ -29,7 +34,8 @@ create table if not exists public.bandeja_notificaciones (
   cuerpo      text not null default '',
   data        jsonb not null default '{}'::jsonb,
   leida_at    timestamptz,
-  created_at  timestamptz not null default now()
+  created_at  timestamptz not null default now(),
+  clave       text check (clave is null or length(clave) between 1 and 200)
 );
 
 comment on table public.bandeja_notificaciones is
@@ -37,6 +43,11 @@ comment on table public.bandeja_notificaciones is
 
 create index if not exists bandeja_notificaciones_usuario_fecha_idx
   on public.bandeja_notificaciones (usuario_id, created_at desc);
+
+-- No parcial a propósito: ON CONFLICT (usuario_id, clave) sólo infiere un índice único no parcial
+-- (o uno parcial repitiendo su WHERE, que PostgREST no manda).
+create unique index if not exists bandeja_notificaciones_usuario_clave_key
+  on public.bandeja_notificaciones (usuario_id, clave);
 
 create index if not exists bandeja_notificaciones_no_leidas_idx
   on public.bandeja_notificaciones (usuario_id)

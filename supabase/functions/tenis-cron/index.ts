@@ -100,6 +100,8 @@ async function avisarJugadoresAgregados(fallo: (contexto: string, e: unknown) =>
     socioId: a.socio_id,
     ...textoAvisoJugador(a, cfg),
     data: { type: a.motivo === 'cambio' ? 'tenis_reserva_cambiada' : 'tenis_jugador_agregado', reserva_id: a.reserva_id },
+    // Los avisos con error se reintentan: la bandeja no se duplica.
+    claveBandeja: `tenis:${a.id}`,
   }))
 
   // Si el envío entero falla, todos quedan con error y se reintentan en la corrida siguiente.
@@ -150,6 +152,7 @@ async function avisarCancelacionesTardias(fallo: (contexto: string, e: unknown) 
     profileId: a.profile_id,
     ...textoCancelacionTardia(a, ahora),
     data: { type: 'tenis_cancelacion_tardia', reserva_id: a.reserva_id },
+    claveBandeja: `tenis:${a.id}`,
   }))
 
   // Si el envío entero falla, todos quedan con error y se reintentan en la corrida siguiente.

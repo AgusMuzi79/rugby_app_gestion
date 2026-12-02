@@ -6,6 +6,12 @@
 // estructural mínimo (`from(tabla).insert(filas)`), así que lo puede importar tanto una Edge
 // Function (con el cliente service_role) como un check con tsx (ver bandeja.check.ts).
 //
+// Idempotencia: un envío que se puede reintentar (noticia republicada, recordatorio de deuda del
+// mes, avisos de la outbox de tenis, aviso de inactividad) pasa una `clave` estable. Las filas con
+// clave se guardan con upsert ON CONFLICT (usuario_id, clave) DO NOTHING, así el reintento no
+// duplica; las filas sin clave van con insert común (el índice único trata los NULL como
+// distintos, así que nunca chocarían, pero se separan para no depender de eso).
+//
 // Guardar en la bandeja NUNCA debe frenar ni hacer fallar el push: guardarEnBandeja no lanza,
 // registra el error y devuelve cuántas filas se guardaron y cuántas fallaron.
 
@@ -13,6 +19,8 @@ export const BANDEJA_TABLA = 'bandeja_notificaciones'
 export const BANDEJA_CHUNK_SIZE = 500
 export const TITULO_MAX = 200
 export const CUERPO_MAX = 1000
+export const CLAVE_MAX = 200
+export const BANDEJA_ON_CONFLICT = 'usuario_id,clave'
 
 export interface EntradaBandeja {
   /** profiles.id del destinatario (= auth.uid()). */
@@ -21,6 +29,8 @@ export interface EntradaBandeja {
   cuerpo: string
   /** Mismo `data` que lleva el push; `data.type` es el tipo de la fila. */
   data?: Record<string, unknown>
+  /** Identifica el aviso entre reintentos: (usuario, clave) se guarda una sola vez. */
+  clave?: string
 }
 
 export interface FilaBandeja {
@@ -29,18 +39,24 @@ export interface FilaBandeja {
   titulo: string
   cuerpo: string
   data: Record<string, unknown>
+  clave: string | null
 }
 
 export interface MensajeBandeja {
   titulo: string
   cuerpo: string
   data?: Record<string, unknown>
+  clave?: string
 }
 
 /** Cliente mínimo que necesita guardarEnBandeja (lo cumple el SupabaseClient). */
 export interface DbBandeja {
   from(tabla: string): {
     insert(filas: FilaBandeja[]): PromiseLike<{ error: { message?: string } | null }>
+    upsert(
+      filas: FilaBandeja[],
+      opciones: { onConflict: string; ignoreDuplicates: boolean },
+    ): PromiseLike<{ error: { message?: string } | null }>
   }
 }
 
@@ -61,8 +77,9 @@ function texto(v: unknown): string {
 /**
  * Convierte entradas en filas listas para insertar: descarta las que no tienen destinatario o
  * título, toma el tipo de `data.type` (o 'general'), recorta espacios, corta título y cuerpo a
- * su largo máximo y deduplica (usuario, título, cuerpo, tipo) repetidos en la misma llamada
- * (p. ej. un perfil con varios dispositivos), quedándose con la primera.
+ * su largo máximo y deduplica en la misma llamada (p. ej. un perfil con varios dispositivos),
+ * quedándose con la primera: por (usuario, clave) si hay clave, si no por (usuario, título,
+ * cuerpo, tipo).
  */
 export function filasBandeja(entradas: Iterable<EntradaBandeja>): FilaBandeja[] {
   const filas: FilaBandeja[] = []
@@ -74,22 +91,31 @@ export function filasBandeja(entradas: Iterable<EntradaBandeja>): FilaBandeja[] 
     const cuerpo = texto(e.cuerpo).slice(0, CUERPO_MAX)
     const data = e.data && typeof e.data === 'object' ? e.data : {}
     const tipo = texto(data.type) || 'general'
-    const clave = JSON.stringify([usuario_id, titulo, cuerpo, tipo])
-    if (vistas.has(clave)) continue
-    vistas.add(clave)
-    filas.push({ usuario_id, tipo, titulo, cuerpo, data })
+    const clave = texto(e.clave).slice(0, CLAVE_MAX) || null
+    const llave = clave !== null
+      ? JSON.stringify(['clave', usuario_id, clave])
+      : JSON.stringify(['texto', usuario_id, titulo, cuerpo, tipo])
+    if (vistas.has(llave)) continue
+    vistas.add(llave)
+    filas.push({ usuario_id, tipo, titulo, cuerpo, data, clave })
   }
   return filas
 }
 
-/** Una entrada por destinatario distinto con el mismo mensaje. */
+/** Una entrada por destinatario distinto con el mismo mensaje (y la misma clave, si la hay). */
 export function entradasParaUsuarios(ids: Iterable<string>, msg: MensajeBandeja): EntradaBandeja[] {
   const out: EntradaBandeja[] = []
   const vistos = new Set<string>()
   for (const id of ids) {
     if (!id || vistos.has(id)) continue
     vistos.add(id)
-    out.push({ usuarioId: id, titulo: msg.titulo, cuerpo: msg.cuerpo, ...(msg.data ? { data: msg.data } : {}) })
+    out.push({
+      usuarioId: id,
+      titulo: msg.titulo,
+      cuerpo: msg.cuerpo,
+      ...(msg.data ? { data: msg.data } : {}),
+      ...(msg.clave ? { clave: msg.clave } : {}),
+    })
   }
   return out
 }
@@ -110,12 +136,21 @@ export async function guardarEnBandeja(
     return { guardadas: 0, fallidas: 0 }
   }
 
+  // Las filas con clave van por upsert sin pisar (un duplicado ignorado no es una falla).
+  const lotes: { chunk: FilaBandeja[]; conClave: boolean }[] = []
+  for (const conClave of [true, false]) {
+    const grupo = filas.filter((f) => (f.clave !== null) === conClave)
+    for (let i = 0; i < grupo.length; i += tamano) lotes.push({ chunk: grupo.slice(i, i + tamano), conClave })
+  }
+
   let guardadas = 0
   let fallidas = 0
-  for (let i = 0; i < filas.length; i += tamano) {
-    const chunk = filas.slice(i, i + tamano)
+  for (const { chunk, conClave } of lotes) {
     try {
-      const { error } = await db.from(BANDEJA_TABLA).insert(chunk)
+      const tabla = db.from(BANDEJA_TABLA)
+      const { error } = conClave
+        ? await tabla.upsert(chunk, { onConflict: BANDEJA_ON_CONFLICT, ignoreDuplicates: true })
+        : await tabla.insert(chunk)
       if (error) {
         log('bandeja: error guardando', chunk.length, 'filas:', error.message ?? error)
         fallidas += chunk.length

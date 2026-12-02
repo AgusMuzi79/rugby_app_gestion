@@ -232,7 +232,9 @@ async function notificarNoticiaPublicada(p: NoticiaPayload): Promise<PushResumen
   }
 
   const data = { type: 'noticia_publicada', noticiaId: p.noticiaId }
-  await guardarBandeja(ids, 'Nueva Noticia', p.titulo, data)
+  // Clave por noticia: si el push falla entero se libera el aviso y republicar reintenta; la
+  // bandeja no se duplica.
+  await guardarBandeja(ids, 'Nueva Noticia', p.titulo, data, `noticia:${p.noticiaId}`)
   return await enviarExpoPush(tokens, 'Nueva Noticia', p.titulo, data)
 }
 
@@ -490,14 +492,16 @@ async function enviarExpoPush(
 // ─── Persistencia en DB ───────────────────────────────────────────────────────
 
 // Bandeja de notificaciones del destinatario (migración 20261209000000): una fila por perfil,
-// tenga o no token. guardarEnBandeja no lanza: si falla, el push sale igual.
+// tenga o no token. guardarEnBandeja no lanza: si falla, el push sale igual. `clave` sólo para
+// envíos que se pueden reintentar (evita filas duplicadas).
 async function guardarBandeja(
   ids:    string[],
   titulo: string,
   cuerpo: string,
   data:   Record<string, unknown>,
+  clave?: string,
 ): Promise<void> {
-  await guardarEnBandeja(supabaseAdmin, entradasParaUsuarios(ids, { titulo, cuerpo, data }))
+  await guardarEnBandeja(supabaseAdmin, entradasParaUsuarios(ids, { titulo, cuerpo, data, clave }))
 }
 
 async function guardarNotificacion(

@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import {
   BANDEJA_CHUNK_SIZE,
+  CLAVE_MAX,
   CUERPO_MAX,
   TITULO_MAX,
   entradasParaUsuarios,
@@ -24,23 +25,41 @@ async function caso(nombre: string, fn: () => void | Promise<void>) {
 
 const silencio = () => {}
 
-// Base simulada: registra cada insert y puede fallar (devolviendo error o lanzando) en el n-ésimo.
+// Base simulada: registra cada insert / upsert y puede fallar (devolviendo error o lanzando) en el
+// n-ésimo pedido. `tabla` guarda lo que quedaría en la tabla: el upsert con ignoreDuplicates no
+// repite un (usuario_id, clave) que ya existe, igual que el índice único.
 function dbFalsa(opts: { errorEn?: number; lanzaEn?: number } = {}) {
   const inserts: { tabla: string; filas: FilaBandeja[] }[] = []
+  const upserts: { tabla: string; filas: FilaBandeja[]; opciones: unknown }[] = []
+  const tabla: FilaBandeja[] = []
   let n = 0
+  // `registrar` anota el pedido siempre; `aplicar` sólo si no hubo error (la tabla no cambia).
+  const pedido = (registrar: () => void, aplicar: () => void) => {
+    n++
+    if (opts.lanzaEn === n) throw new Error('conexión caída')
+    registrar()
+    const error = opts.errorEn === n ? { message: 'violates foreign key' } : null
+    if (!error) aplicar()
+    return Promise.resolve({ error })
+  }
   const db: DbBandeja = {
-    from(tabla: string) {
+    from(t: string) {
       return {
         insert(filas: FilaBandeja[]) {
-          n++
-          if (opts.lanzaEn === n) throw new Error('conexión caída')
-          inserts.push({ tabla, filas })
-          return Promise.resolve({ error: opts.errorEn === n ? { message: 'violates foreign key' } : null })
+          return pedido(() => inserts.push({ tabla: t, filas }), () => tabla.push(...filas))
+        },
+        upsert(filas: FilaBandeja[], opciones: { onConflict: string; ignoreDuplicates: boolean }) {
+          return pedido(() => upserts.push({ tabla: t, filas, opciones }), () => {
+            for (const f of filas) {
+              const existe = tabla.some((x) => x.usuario_id === f.usuario_id && x.clave !== null && x.clave === f.clave)
+              if (!existe) tabla.push(f)
+            }
+          })
         },
       }
     },
   }
-  return { db, inserts }
+  return { db, inserts, upserts, tabla }
 }
 
 async function main() {
@@ -147,6 +166,58 @@ async function main() {
 
     const r3 = await guardarEnBandeja(db, null as never, { log: silencio })
     assert.deepEqual(r3, { guardadas: 0, fallidas: 0 })
+  })
+
+  await caso('filasBandeja: clave opcional, recortada a 200; sin clave queda null', () => {
+    const filas = filasBandeja([
+      { usuarioId: 'u1', titulo: 'T', cuerpo: 'C', clave: ` noticia:${'x'.repeat(300)} ` },
+      { usuarioId: 'u2', titulo: 'T', cuerpo: 'C' },
+      { usuarioId: 'u3', titulo: 'T', cuerpo: 'C', clave: '   ' },
+    ])
+    assert.equal(CLAVE_MAX, 200)
+    assert.equal(filas[0].clave!.length, 200)
+    assert.ok(filas[0].clave!.startsWith('noticia:'))
+    assert.equal(filas[1].clave, null)
+    assert.equal(filas[2].clave, null)
+  })
+
+  await caso('filasBandeja: con clave deduplica por (usuario, clave) aunque cambie el texto', () => {
+    const filas = filasBandeja([
+      { usuarioId: 'u1', titulo: 'A', cuerpo: 'x', clave: 'k1' },
+      { usuarioId: 'u1', titulo: 'B', cuerpo: 'y', clave: 'k1' },
+      { usuarioId: 'u2', titulo: 'A', cuerpo: 'x', clave: 'k1' },
+      { usuarioId: 'u1', titulo: 'A', cuerpo: 'x', clave: 'k2' },
+    ])
+    assert.deepEqual(filas.map((f) => `${f.usuario_id}/${f.clave}/${f.titulo}`), ['u1/k1/A', 'u2/k1/A', 'u1/k2/A'])
+  })
+
+  await caso('guardarEnBandeja: filas con clave van por upsert ignorando duplicados; sin clave, por insert', async () => {
+    const { db, inserts, upserts, tabla } = dbFalsa()
+    await guardarEnBandeja(db, [
+      { usuarioId: 'u1', titulo: 'Noticia', cuerpo: 'n', clave: 'noticia:1' },
+      { usuarioId: 'u1', titulo: 'Noticia', cuerpo: 'n', clave: 'noticia:1' },
+      { usuarioId: 'u2', titulo: 'Manual', cuerpo: 'm' },
+    ], { log: silencio })
+    assert.equal(upserts.length, 1)
+    assert.equal(upserts[0].filas.length, 1, 'la misma clave dos veces viaja una sola vez')
+    assert.deepEqual(upserts[0].opciones, { onConflict: 'usuario_id,clave', ignoreDuplicates: true })
+    assert.equal(inserts.length, 1)
+    assert.deepEqual(inserts[0].filas.map((f) => f.usuario_id), ['u2'])
+    assert.equal(tabla.length, 2)
+  })
+
+  await caso('guardarEnBandeja: un reintento con la misma clave no duplica; sin clave sí se guarda de nuevo', async () => {
+    const { db, tabla } = dbFalsa()
+    const entradas = [
+      { usuarioId: 'u1', titulo: 'Deuda', cuerpo: 'd', clave: 'deuda:2026-12' },
+      { usuarioId: 'u2', titulo: 'Manual', cuerpo: 'm' },
+    ]
+    const r1 = await guardarEnBandeja(db, entradas, { log: silencio })
+    const r2 = await guardarEnBandeja(db, entradas, { log: silencio })
+    assert.deepEqual(r1, { guardadas: 2, fallidas: 0 })
+    assert.deepEqual(r2, { guardadas: 2, fallidas: 0 }, 'el duplicado ignorado no es una falla')
+    assert.equal(tabla.filter((f) => f.usuario_id === 'u1').length, 1)
+    assert.equal(tabla.filter((f) => f.usuario_id === 'u2').length, 2)
   })
 
   console.log(`\n${casos} casos OK`)
