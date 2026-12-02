@@ -43,7 +43,7 @@ no Noticias tab. The header is shared by every role.
   Route: delegated (writer trigger: 9+ non-trivial files).
 - [x] T3 App: bell, badge, inbox screen, push-tap opens inbox.
   Route: delegated (writer trigger: 4+ files).
-- [ ] T4 Docs (CLAUDE.md, estado-supabase/estado-expo) and deploy notes.
+- [x] T4 Docs (CLAUDE.md, estado-supabase/estado-expo) and deploy notes.
 
 ## Acceptance criteria
 - A push sent by any sender produces one inbox row per recipient profile.
@@ -132,5 +132,10 @@ no Noticias tab. The header is shared by every role.
 - The inbox screen does not refresh by itself when a push arrives while it is open (pull to
   refresh does).
 
+- 2026-12-01: T4 done (route: inline, mechanical docs). CLAUDE.md subsystem bullet with deploy list,
+  `.claude/context/estado-supabase.md` and `estado-expo.md` sections.
+  Follow-ups: per-sender coverage (R3-entrypoints-sin-cobertura); per-`data.type` deep links;
+  inbox auto-refresh while open; cap the per-row retry when a whole chunk fails during an outage.
+
 ## Next step
-T4.
+Review the app + fix slice, then user decides push/PR, migration apply, deploys and OTA.

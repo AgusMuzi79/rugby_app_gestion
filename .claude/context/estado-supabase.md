@@ -159,3 +159,9 @@ Llamada desde `app/lib/notifications.ts` via `supabase.rpc('register_push_token'
 - Policies SELECT para `tutor` sobre socios, profiles (del menor), cuotas, pagos_socios, socio_servicios, comprobantes_deuda, storage `comprobantes`, noticias (`todos`), eventos y resultados. No exigen menor de 13: el vínculo es la autorización. `jugadores` sin policy (igual que socio).
 - Edge Function `registro-tutor` (pública, deploy con `--no-verify-jwt`): `solicitar` (match del mail contra `auth.users` del menor, código por Resend, 3/hora) y `verificar` (5 intentos, pasa al menor a `socio-{numero_socio}@uncas.local`, crea al tutor y el vínculo, rollback completo si algo falla).
 - `socios-qr` `get-secret` con rama tutor; pushes de noticias, división, deuda (`importar-deuda`) y débito (`recordatorio-debito`) también llegan a los tutores.
+
+## Bandeja de notificaciones (2026-12-01, `feat/bandeja-notificaciones`, sin aplicar)
+
+- Migración `20261209000000_bandeja_notificaciones.sql`: tabla `bandeja_notificaciones` (usuario_id → profiles, tipo, titulo, cuerpo, data jsonb, clave, leida_at, created_at); índice único no parcial `(usuario_id, clave)` (PostgREST no manda el WHERE de un índice parcial en `ON CONFLICT`); RLS sólo SELECT propio; escrituras sólo service_role; RPC `marcar_bandeja_leida(p_ids uuid[] default null)`; `purgar_bandeja(p_dias default 90)` sólo service_role, cron comentado.
+- `_shared/bandeja.ts`: `guardarEnBandeja(db, entradas)` en chunks de 500, upsert `ignoreDuplicates` para filas con clave e insert para el resto; si un chunk falla reintenta fila por fila; nunca lanza. Todas las funciones que mandan push lo llaman antes de enviar.
+- Distinta de `notificaciones` / `notificaciones_destinatarios`, que siguen siendo el feed de la Crónica del cuerpo técnico.
