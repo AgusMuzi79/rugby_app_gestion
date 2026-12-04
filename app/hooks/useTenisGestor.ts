@@ -10,7 +10,7 @@ import {
 } from '@/lib/tenis'
 
 export type { AjusteCobro, Checkin, ComprobantePendiente, Infraccion, Suspension } from '@/lib/tenis'
-import type { BloqueEditable, PayloadBloquesFijos, PayloadBloqueosPuntuales } from '@/lib/tenisGestion'
+import type { AlcanceBorrarBloque, BloqueEditable, PayloadBloquesFijos, PayloadBloqueosPuntuales } from '@/lib/tenisGestion'
 import { parsearResumenMes, rangoMes, type ResumenDia } from '@/lib/tenisGrilla'
 import { ERROR_CARGA_TENIS, gestionTenis, rpcTenis, type ResultadoTenis } from './useTenisRpc'
 
@@ -159,6 +159,11 @@ export const accionesTenis = {
 
   bloqueBorrar: (id: string) =>
     sinDatos(rpcTenis('tenis_bloque_borrar', { p_id: id }, 'No se pudo borrar el bloque. Probá de nuevo.')),
+
+  // Bloque fijo: borrar sólo ese día, ese y los siguientes, o todos (migración 20261212000000).
+  bloqueCancelar: (id: string, fecha: string, alcance: AlcanceBorrarBloque) =>
+    sinDatos(rpcTenis('tenis_bloque_cancelar', { p_bloque_id: id, p_fecha: fecha, p_alcance: alcance },
+      'No se pudo borrar el bloque. Probá de nuevo.')),
 
   // Bloqueo puntual (lluvia, mantenimiento, torneo): crea uno o, con `id`, edita
   // ese bloque puntual. Cancela las reservas que pisa y les avisa (push / mail),

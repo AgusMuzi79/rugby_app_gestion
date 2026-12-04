@@ -7,6 +7,7 @@ import {
   armarCsv,
   avisoExportacion,
   bloqueDesdeItem,
+  dialogoBorrarBloque,
   modoBloqueItem,
   canchasDestino,
   alternarDia,
@@ -460,6 +461,31 @@ caso('confirmar comprobante por WhatsApp: esperando comprobante y sin uno subido
   assert.equal(puedeConfirmarPorWhatsapp({ estado: 'pendiente_comprobante', comprobante_estado: 'aprobado' }), false)
   assert.equal(puedeConfirmarPorWhatsapp({ estado: 'confirmada', comprobante_estado: null }), false)
   assert.equal(puedeConfirmarPorWhatsapp({ estado: null, comprobante_estado: null }), false)
+})
+
+caso('borrar bloque fijo: elegir este día, este y los siguientes o todos (con la fecha del ítem)', () => {
+  // Sábado 2026-11-21 18:00 en Argentina.
+  const base = { titulo: 'Clase', inicio: '2026-11-21T21:00:00.000Z' }
+  const d = dialogoBorrarBloque({ ...base, recurrente: true, bloque_todas: false }, 'Clase')
+  assert.equal(d.serie, true)
+  assert.equal(d.fecha, '2026-11-21')
+  assert.deepEqual(d.opciones.map(o => o.alcance), ['dia', 'siguientes', 'todos'])
+  assert.deepEqual(d.opciones.map(o => o.texto), ['SÓLO ESTE DÍA (SÁB 21/11)', 'ESTE Y LOS SIGUIENTES', 'TODOS LOS DÍAS'])
+  assert.equal(d.texto,
+    '"Clase" se repite todas las semanas. ¿Qué querés borrar? Se borra sólo en esta cancha: si el bloque está en otras canchas, ahí sigue.')
+  const todas = dialogoBorrarBloque({ ...base, recurrente: true, bloque_todas: true }, 'Clase')
+  assert.equal(todas.texto, '"Clase" se repite todas las semanas. ¿Qué querés borrar? Es de todas las canchas: se borra en todas.')
+  // Sin título usa la etiqueta del tipo.
+  assert.ok(dialogoBorrarBloque({ ...base, titulo: null, recurrente: true }, 'Entrenamiento').texto.startsWith('"Entrenamiento" se repite'))
+  // Cerca de la medianoche la fecha es la de Argentina, no la UTC.
+  assert.equal(dialogoBorrarBloque({ ...base, inicio: '2026-11-22T02:30:00.000Z', recurrente: true }, 'x').fecha, '2026-11-21')
+})
+
+caso('borrar bloque puntual: una sola confirmación, sin opciones', () => {
+  const d = dialogoBorrarBloque({ titulo: 'Lluvia', inicio: '2026-11-21T21:00:00.000Z', recurrente: false }, 'No disponible')
+  assert.equal(d.serie, false)
+  assert.deepEqual(d.opciones, [])
+  assert.equal(d.texto, 'Se borra "Lluvia". ¿Confirmás?')
 })
 
 console.log(`tenisGestion.check.ts: ${casos} casos OK`)

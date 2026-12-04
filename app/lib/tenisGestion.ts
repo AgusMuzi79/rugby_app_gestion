@@ -508,6 +508,45 @@ export function bloqueDesdeItem(item: ItemGrilla, fecha: string): BloqueEditable
   }
 }
 
+// ─── Borrar un bloque ─────────────────────────────────────────────────────────
+// Fijo: la gestora elige el alcance (tenis_bloque_cancelar, migración 20261212000000): sólo ese
+// día, ese y los siguientes, o todos. Un bloque de todas las canchas es una fila: vale para todas.
+// Uno cargado en varias canchas es una fila por cancha: se borra sólo el de la cancha tocada.
+// Puntual: una sola confirmación (tenis_bloque_borrar).
+
+export type AlcanceBorrarBloque = 'dia' | 'siguientes' | 'todos'
+
+export interface DialogoBorrarBloque {
+  serie:    boolean
+  fecha:    string   // día del ítem tocado, en Argentina (YYYY-MM-DD)
+  texto:    string
+  opciones: { alcance: AlcanceBorrarBloque; texto: string }[]  // vacío en un puntual
+}
+
+export function dialogoBorrarBloque(
+  item: Pick<ItemGrilla, 'titulo' | 'recurrente' | 'inicio'> & { bloque_todas?: boolean },
+  etiqueta: string,
+): DialogoBorrarBloque {
+  const nombre = `"${item.titulo ?? etiqueta}"`
+  const fecha = fechaArgentina(item.inicio)
+  if (!item.recurrente) {
+    return { serie: false, fecha, texto: `Se borra ${nombre}. ¿Confirmás?`, opciones: [] }
+  }
+  const canchas = item.bloque_todas
+    ? 'Es de todas las canchas: se borra en todas.'
+    : 'Se borra sólo en esta cancha: si el bloque está en otras canchas, ahí sigue.'
+  return {
+    serie: true,
+    fecha,
+    texto: `${nombre} se repite todas las semanas. ¿Qué querés borrar? ${canchas}`,
+    opciones: [
+      { alcance: 'dia',        texto: `SÓLO ESTE DÍA (${etiquetaDiaCorta(fecha)})` },
+      { alcance: 'siguientes', texto: 'ESTE Y LOS SIGUIENTES' },
+      { alcance: 'todos',      texto: 'TODOS LOS DÍAS' },
+    ],
+  }
+}
+
 // Canchas donde se crea un bloque: [null] (= todas, una sola fila) si no se
 // eligió ninguna o se eligieron todas; si no, una por cancha, en el orden de la grilla.
 export function canchasDestino(elegidas: readonly string[], canchas: readonly { id: string }[]): (string | null)[] {
