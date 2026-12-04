@@ -469,6 +469,8 @@ const MOTIVOS: Record<string, string> = {
   tipo_inexistente: 'Ese tipo de bloque ya no existe.',
   tipo_sistema: 'Los tipos fijos no se pueden cambiar ni borrar.',
   tipo_en_uso: 'Hay bloques con ese tipo: desactivalo en vez de borrarlo.',
+  bloque_no_recurrente: 'Ese bloque no se repite: borralo directamente.',
+  fecha_fuera_de_serie: 'Ese día no es parte del bloque. Actualizá la grilla y probá de nuevo.',
   fuera_de_vista: 'Ese día todavía no se puede ver.',
   fuera_de_anticipacion_invitado: textoAnticipacionInvitado(TENIS_CONFIG_DEFAULT.anticipacion_invitado_horas),
   rango_invalido: 'Revisá las fechas: "hasta" no puede ser antes que "desde" y el rango es de hasta 62 días.',
@@ -1305,8 +1307,30 @@ function textoNoVacio(x: unknown): string | null {
 }
 
 /**
+ * Filas de tenis_bloques con las fechas de tenis_bloques_excepciones de cada una en `excepciones`
+ * (migración 20261212000000): un fijo no rige esas fechas. `filasExcepcion` = [{bloque_id, fecha}]
+ * del rango pedido; lo que no tiene esa forma se ignora.
+ */
+export function conExcepciones(bloques: unknown[], filasExcepcion: unknown[]): unknown[] {
+  const porBloque = new Map<string, string[]>()
+  for (const x of filasExcepcion) {
+    if (!x || typeof x !== 'object') continue
+    const e = x as Record<string, unknown>
+    if (typeof e.bloque_id !== 'string' || typeof e.fecha !== 'string') continue
+    porBloque.set(e.bloque_id, [...(porBloque.get(e.bloque_id) ?? []), e.fecha.slice(0, 10)])
+  }
+  return bloques.map((x) => {
+    if (!x || typeof x !== 'object') return x
+    const b = x as Record<string, unknown>
+    const fechas = typeof b.id === 'string' ? porBloque.get(b.id) : undefined
+    return fechas ? { ...b, excepciones: fechas } : b
+  })
+}
+
+/**
  * Bloques de `fecha` como en tenis_bloques_dia: puntuales de esa fecha y fijos de ese día de semana
- * dentro de su vigencia; sin cancha = todas las activas; hora_hasta 24:00 = hasta la medianoche.
+ * dentro de su vigencia y sin excepción esa fecha (conExcepciones); sin cancha = todas las
+ * activas; hora_hasta 24:00 = hasta la medianoche.
  */
 function bloquesDelDia(fecha: string, bloques: unknown[], canchaIds: string[]): ItemPublico[] {
   const out: ItemPublico[] = []
@@ -1319,6 +1343,7 @@ function bloquesDelDia(fecha: string, bloques: unknown[], canchaIds: string[]): 
       if (Number(b.dia_semana) !== dia) continue
       if (typeof b.vigente_desde === 'string' && fecha < b.vigente_desde.slice(0, 10)) continue
       if (typeof b.vigente_hasta === 'string' && fecha > b.vigente_hasta.slice(0, 10)) continue
+      if (Array.isArray(b.excepciones) && b.excepciones.includes(fecha)) continue
     } else if (typeof b.fecha !== 'string' || b.fecha.slice(0, 10) !== fecha) {
       continue
     }
