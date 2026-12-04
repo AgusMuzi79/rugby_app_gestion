@@ -99,6 +99,7 @@ import {
   horasInvitado,
   horaLocal,
   instanteLocal,
+  conExcepciones,
   itemsPublicos,
   jugadoresRequeridos,
   limiteInvitado,
@@ -227,13 +228,14 @@ interface Ocupacion {
 }
 
 /**
- * Canchas activas, reservas vivas y bloques activos de [desde, hasta] (fechas locales). De las
- * reservas sólo se lee cancha, inicio y fin: nada de personas sale de la base.
+ * Canchas activas, reservas vivas y bloques activos de [desde, hasta] (fechas locales), con las
+ * excepciones de los fijos en ese rango (tenis_bloques_excepciones: días que la gestora liberó).
+ * De las reservas sólo se lee cancha, inicio y fin: nada de personas sale de la base.
  */
 async function cargarOcupacion(desde: string, hasta: string): Promise<Ocupacion | Response> {
   const desdeTs = instanteLocal(desde, '00:00').toISOString()
   const hastaTs = instanteLocal(sumarDias(hasta, 1), '00:00').toISOString()
-  const [canchasRes, reservasRes, bloquesRes] = await Promise.all([
+  const [canchasRes, reservasRes, bloquesRes, excepcionesRes] = await Promise.all([
     supabaseAdmin.from('tenis_canchas').select('id, nombre, orden').eq('activa', true).order('orden'),
     supabaseAdmin
       .from('tenis_reservas')
@@ -243,15 +245,22 @@ async function cargarOcupacion(desde: string, hasta: string): Promise<Ocupacion 
       .gt('fin', desdeTs),
     supabaseAdmin
       .from('tenis_bloques')
-      .select('cancha_id, tipo, titulo, fecha, dia_semana, hora_desde, hora_hasta, vigente_desde, vigente_hasta')
+      .select('id, cancha_id, tipo, titulo, fecha, dia_semana, hora_desde, hora_hasta, vigente_desde, vigente_hasta')
       .eq('activo', true)
       .or(`and(fecha.gte.${desde},fecha.lte.${hasta}),dia_semana.not.is.null`),
+    supabaseAdmin.from('tenis_bloques_excepciones').select('bloque_id, fecha').gte('fecha', desde).lte('fecha', hasta),
   ])
   if (canchasRes.error) return errorInterno('tenis_canchas', canchasRes.error)
   if (reservasRes.error) return errorInterno('tenis_reservas', reservasRes.error)
   if (bloquesRes.error) return errorInterno('tenis_bloques', bloquesRes.error)
+  // Sin las excepciones, un día liberado se ve ocupado (del lado seguro: la reserva la valida
+  // la base igual). No frena la página.
+  if (excepcionesRes.error) {
+    console.error('tenis-invitados: no se pudo leer tenis_bloques_excepciones:', excepcionesRes.error.message)
+  }
   const canchas = (canchasRes.data ?? []).map((c) => ({ id: c.id as string, nombre: c.nombre as string }))
-  return { canchas, canchaIds: canchas.map((c) => c.id), reservas: reservasRes.data ?? [], bloques: bloquesRes.data ?? [] }
+  const bloques = conExcepciones(bloquesRes.data ?? [], excepcionesRes.error ? [] : excepcionesRes.data ?? [])
+  return { canchas, canchaIds: canchas.map((c) => c.id), reservas: reservasRes.data ?? [], bloques }
 }
 
 /** Tipos de bloque para la leyenda. Si no se pueden leer, la web usa los de sistema. */

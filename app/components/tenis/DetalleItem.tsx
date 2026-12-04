@@ -9,7 +9,7 @@ import {
   type ItemGrilla, type JugadorGrilla, type TenisConfig,
 } from '@/lib/tenis'
 import { formatMonto } from '@/lib/formatoMonto'
-import { puedeConfirmarPorWhatsapp } from '@/lib/tenisGestion'
+import { dialogoBorrarBloque, puedeConfirmarPorWhatsapp, type AlcanceBorrarBloque, type DialogoBorrarBloque } from '@/lib/tenisGestion'
 import { CambiarHorario, TITULO_CAMBIAR_HORARIO } from './CambiarHorario'
 import { CorregirJugadores } from './CorregirJugadores'
 import { HistorialReserva } from './HistorialReserva'
@@ -21,7 +21,8 @@ import { Aviso, BarraModal, Boton, estilosTenis } from './ui'
 // extensión. Gestor: cambiar el horario o la cancha (alargar o acortar el turno
 // reemplaza a la extensión), cancelar la reserva (con motivo), ver su historial
 // y cobrar el cargo del no-show; si un invitado le mandó el comprobante por
-// WhatsApp, darlo por recibido. Bloque (sólo gestor): editarlo (fijo o puntual) o borrarlo.
+// WhatsApp, darlo por recibido. Bloque (sólo gestor): editarlo (fijo o puntual) o borrarlo;
+// un fijo se borra sólo ese día, ese y los siguientes, o todos.
 
 const COMPROBANTE: Record<string, string> = {
   pendiente: 'Comprobante pendiente de revisar',
@@ -44,6 +45,7 @@ export function DetalleItem({ item, canchaNombre, config, esGestor, onCerrar, on
   const [viendoHistorial, setViendoHistorial] = useState(false)
   const [cancelando, setCancelando] = useState(false)
   const [moviendo, setMoviendo] = useState(false)
+  const [borrandoSerie, setBorrandoSerie] = useState<DialogoBorrarBloque | null>(null)
   const est = estiloItem(item)
   const bloque = esBloque(item)
   // Cargo del no-show por jugador (0 = no hay).
@@ -137,16 +139,23 @@ export function DetalleItem({ item, canchaNombre, config, esGestor, onCerrar, on
 
   function borrarBloque() {
     if (!item.bloque_id) return
-    Alert.alert(
-      'Borrar bloque',
-      item.recurrente
-        ? `Se borra "${item.titulo ?? est.etiqueta}" de todas las semanas. ¿Confirmás?`
-        : `Se borra "${item.titulo ?? est.etiqueta}". ¿Confirmás?`,
-      [
-        { text: 'No', style: 'cancel' },
-        { text: 'Borrar', style: 'destructive', onPress: () => correr('borrar', () => accionesTenis.bloqueBorrar(item.bloque_id as string), true) },
-      ],
-    )
+    const dialogo = dialogoBorrarBloque(item, est.etiqueta)
+    // Fijo: tres opciones más volver (un Alert de Android muestra hasta tres botones).
+    if (dialogo.serie) { setBorrandoSerie(dialogo); return }
+    Alert.alert('Borrar bloque', dialogo.texto, [
+      { text: 'No', style: 'cancel' },
+      { text: 'Borrar', style: 'destructive', onPress: () => correr('borrar', () => accionesTenis.bloqueBorrar(item.bloque_id as string), true) },
+    ])
+  }
+
+  async function borrarSerie(alcance: AlcanceBorrarBloque): Promise<string | null> {
+    if (!item.bloque_id || !borrandoSerie) return null
+    const r = await accionesTenis.bloqueCancelar(item.bloque_id, borrandoSerie.fecha, alcance)
+    if (!r.ok) return r.mensaje
+    setBorrandoSerie(null)
+    onCambio()
+    onCerrar()
+    return null
   }
 
   const activa = item.estado === 'confirmada' || item.estado === 'jugada'
@@ -268,6 +277,9 @@ export function DetalleItem({ item, canchaNombre, config, esGestor, onCerrar, on
           onGuardado={() => { setMoviendo(false); onCambio(); onCerrar() }}
         />
       )}
+      {borrandoSerie && (
+        <BorrarSerie dialogo={borrandoSerie} onElegir={borrarSerie} onCerrar={() => setBorrandoSerie(null)} />
+      )}
       {viendoHistorial && item.reserva_id && <HistorialReserva reservaId={item.reserva_id} onCerrar={() => setViendoHistorial(false)} />}
       {cancelando && (
         <MotivoCancelacion
@@ -277,6 +289,51 @@ export function DetalleItem({ item, canchaNombre, config, esGestor, onCerrar, on
           onCerrar={() => setCancelando(false)}
         />
       )}
+    </Modal>
+  )
+}
+
+// Borrar un bloque fijo: sólo este día, este y los siguientes, o todos los días.
+function BorrarSerie({ dialogo, onElegir, onCerrar }: {
+  dialogo:  DialogoBorrarBloque
+  onElegir: (alcance: AlcanceBorrarBloque) => Promise<string | null> // mensaje de error o null
+  onCerrar: () => void
+}) {
+  const [ocupado, setOcupado] = useState<AlcanceBorrarBloque | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  async function elegir(alcance: AlcanceBorrarBloque) {
+    if (ocupado) return
+    setOcupado(alcance)
+    setError(null)
+    try {
+      const e = await onElegir(alcance)
+      if (e) setError(e)
+    } catch {
+      setError('No se pudo borrar el bloque. Probá de nuevo.')
+    } finally {
+      setOcupado(null)
+    }
+  }
+  return (
+    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onCerrar}>
+      <SafeAreaView style={estilosTenis.sheet}>
+        <BarraModal titulo="BORRAR BLOQUE" onCerrar={onCerrar} />
+        <View style={estilosTenis.sheetCuerpo}>
+          <Text style={estilosTenis.textoCard}>{dialogo.texto}</Text>
+          {dialogo.opciones.map(o => (
+            <Boton
+              key={o.alcance}
+              texto={o.texto}
+              variante="peligro"
+              cargando={ocupado === o.alcance}
+              disabled={!!ocupado && ocupado !== o.alcance}
+              onPress={() => elegir(o.alcance)}
+            />
+          ))}
+          <Boton texto="VOLVER" variante="secundario" disabled={!!ocupado} onPress={onCerrar} />
+          {error && <Aviso tipo="error">{error}</Aviso>}
+        </View>
+      </SafeAreaView>
     </Modal>
   )
 }

@@ -74,6 +74,7 @@ import {
   LIMITE_CONSULTA_IP,
   TIPO_ITEM_RESERVA,
   clavesLimiteConsulta,
+  conExcepciones,
   dentroDeVista,
   diasVistaInvitado,
   itemsPublicos,
@@ -356,6 +357,8 @@ const CODIGOS_DB = [
   'tipo_bloque_invalido', 'tipo_invalido', 'tipo_duplicado', 'tipo_inexistente', 'tipo_sistema', 'tipo_en_uso',
   // 20261211000000_tenis_anticipacion_invitado.
   'fuera_de_anticipacion_invitado',
+  // 20261212000000_tenis_bloques_excepciones.
+  'bloque_no_recurrente', 'fecha_fuera_de_serie',
 ]
 const CODIGOS_FUNCIONES = ['limitado', 'jugador_sin_nombre', 'comprobante_invalido', 'comprobante_no_subido']
 
@@ -872,6 +875,37 @@ await caso('invitados: items públicos sin nombres, DNI ni ids; bloques con tipo
   for (const prohibido of ['PÉREZ', '30123456', 's1', 'r1', 'b1', 'u1', 'jugadores', 'comentario']) {
     assert.equal(texto.includes(prohibido), false, prohibido)
   }
+})
+
+await caso('invitados: un fijo con excepción en esa fecha no ocupa (sólo ese día; todas las canchas también)', () => {
+  const canchas = ['c1', 'c2']
+  const filas = [
+    // Miércoles en c1, con excepción el 2026-12-02 (y otra de un bloque que no está).
+    { id: 'b1', cancha_id: 'c1', tipo: 'clase', titulo: 'Clase', fecha: null, dia_semana: 3,
+      hora_desde: '09:00', hora_hasta: '10:00', vigente_desde: '2026-11-01', vigente_hasta: null },
+    // Miércoles en todas las canchas, con excepción el 2026-12-02.
+    { id: 'b2', cancha_id: null, tipo: 'clase', titulo: 'Todas', fecha: null, dia_semana: 3,
+      hora_desde: '11:00', hora_hasta: '12:00', vigente_desde: null, vigente_hasta: null },
+    // Puntual del 2026-12-02: una excepción con su id no lo toca (sólo valen para fijos).
+    { id: 'b3', cancha_id: 'c2', tipo: 'no_disponible', titulo: 'Lluvia', fecha: '2026-12-02', dia_semana: null,
+      hora_desde: '15:00', hora_hasta: '16:00', vigente_desde: null, vigente_hasta: null },
+  ]
+  const bloques = conExcepciones(filas, [
+    { bloque_id: 'b1', fecha: '2026-12-02' },
+    { bloque_id: 'b2', fecha: '2026-12-02' },
+    { bloque_id: 'b3', fecha: '2026-12-02' },
+    { bloque_id: 'otro', fecha: '2026-12-02' },
+    { bloque_id: 'b1', fecha: null },
+    null,
+  ])
+  const titulos = (fecha: string) => itemsPublicos(fecha, [], bloques, canchas).map((i) => `${i.cancha_id} ${i.titulo}`)
+  assert.deepEqual(titulos('2026-12-02'), ['c2 Lluvia'])
+  assert.deepEqual(titulos('2026-12-09'), ['c1 Clase', 'c1 Todas', 'c2 Todas'])
+  // Sin excepciones (o sin leerlas) queda igual que antes.
+  assert.deepEqual(itemsPublicos('2026-12-02', [], conExcepciones(filas, []), canchas).length, 4)
+  assert.deepEqual(itemsPublicos('2026-12-02', [], filas, canchas).length, 4)
+  // No agrega ids ni fechas de excepción a lo público.
+  assert.equal(JSON.stringify(itemsPublicos('2026-12-09', [], bloques, canchas)).includes('excepciones'), false)
 })
 
 await caso('invitados: tipos de bloque públicos (sólo clave, nombre, color, activo, orden)', () => {

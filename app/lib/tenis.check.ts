@@ -365,6 +365,8 @@ const CODIGOS_CONTRATO = [
   'tipo_bloque_invalido', 'tipo_invalido', 'tipo_duplicado', 'tipo_inexistente', 'tipo_sistema', 'tipo_en_uso',
   // 20261211000000_tenis_anticipacion_invitado.
   'fuera_de_anticipacion_invitado',
+  // 20261212000000_tenis_bloques_excepciones.
+  'bloque_no_recurrente', 'fecha_fuera_de_serie',
 ]
 
 caso('cada código de la base y de las funciones tiene mensaje propio', () => {

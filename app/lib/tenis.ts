@@ -1228,6 +1228,8 @@ const MENSAJES: Record<string, string> = {
   tipo_inexistente:        'Ese tipo de bloque ya no existe.',
   tipo_sistema:            'Los tipos fijos no se pueden cambiar ni borrar.',
   tipo_en_uso:             'Hay bloques con ese tipo: desactivalo en vez de borrarlo.',
+  bloque_no_recurrente:    'Ese bloque no se repite: borralo directamente.',
+  fecha_fuera_de_serie:    'Ese día no es parte del bloque. Actualizá la grilla y probá de nuevo.',
   hueco_invalido:          'Ese horario dejaría media hora libre que nadie puede usar. Elegí uno pegado a otra reserva.',
   // Sólo Edge Functions.
   limitado:                'Hubo muchos pedidos seguidos. Probá de nuevo en un rato.',
