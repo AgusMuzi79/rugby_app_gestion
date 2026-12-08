@@ -31,11 +31,14 @@ const LECTORES = [
 
 function serviceRoleKey() {
   if (process.env.SUPABASE_SERVICE_ROLE_KEY) return process.env.SUPABASE_SERVICE_ROLE_KEY
+  // stderr del CLI se hereda: si no está logueado o falla, se ve su mensaje. stdout nunca se imprime.
   const salida = execFileSync('supabase', ['projects', 'api-keys', '--project-ref', PROJECT_REF, '-o', 'json'], {
     encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
+    stdio: ['ignore', 'pipe', 'inherit'],
   })
-  const clave = JSON.parse(salida).find((k) => k.name === 'service_role')?.api_key
+  let claves
+  try { claves = JSON.parse(salida) } catch { throw new Error('El CLI de Supabase no devolvió JSON al pedir las api-keys.') }
+  const clave = claves.find((k) => k.name === 'service_role')?.api_key
   if (!clave) throw new Error('No se encontró la service_role key en el CLI de Supabase.')
   return clave
 }
@@ -50,43 +53,56 @@ const supabase = createClient(SUPABASE_URL, serviceRoleKey(), {
   auth: { autoRefreshToken: false, persistSession: false },
 })
 
-// Mails ya registrados en Auth (paginado).
-const existentes = new Set()
-for (let page = 1; ; page++) {
-  const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 1000 })
-  if (error) { console.error(`Error listando usuarios: ${error.message}`); process.exit(1) }
-  for (const u of data.users) if (u.email) existentes.add(u.email.toLowerCase())
-  if (data.users.length < 1000) break
-}
-
-console.log(COMMIT ? 'MODO COMMIT\n' : 'Dry-run (no se escribe nada)\n')
-let errores = 0
-for (const l of LECTORES) {
-  if (existentes.has(l.email)) { console.log(`${l.email}\tSALTEADO: ya existe`); continue }
-  if (!COMMIT) { console.log(`${l.email}\tse crearía: "${l.nombre}", rol ${ROL}, sin DNI`); continue }
-
-  const { data, error } = await supabase.auth.admin.createUser({
-    email: l.email,
-    password,
-    email_confirm: true,
-    user_metadata: { nombre: l.nombre },
-  })
-  if (error || !data.user) { console.log(`${l.email}\tERROR Auth: ${error?.message}`); errores++; continue }
-
-  const { error: pErr } = await supabase.from('profiles').insert({
-    id: data.user.id,
-    nombre: l.nombre,
-    rol: ROL,
-    roles: [ROL],
-  })
-  if (pErr) {
-    await supabase.auth.admin.deleteUser(data.user.id)
-    console.log(`${l.email}\tERROR profile (se deshizo el usuario de Auth): ${pErr.message}`)
-    errores++
-    continue
-  }
-  console.log(`${l.email}\tCREADO: "${l.nombre}", rol ${ROL} (id ${data.user.id})`)
-}
-
 // exitCode en vez de process.exit: en Windows, salir con conexiones abiertas dispara un assert de libuv.
-process.exitCode = errores ? 1 : 0
+async function main() {
+  // Mails ya registrados en Auth (paginado), con su id para revisar el profile.
+  const existentes = new Map()
+  for (let page = 1; ; page++) {
+    const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 1000 })
+    if (error) { console.error(`Error listando usuarios: ${error.message}`); return 1 }
+    for (const u of data.users) if (u.email) existentes.set(u.email.toLowerCase(), u.id)
+    if (data.users.length < 1000) break
+  }
+
+  console.log(COMMIT ? 'MODO COMMIT\n' : 'Dry-run (no se escribe nada)\n')
+  let errores = 0
+  for (const l of LECTORES) {
+    const idExistente = existentes.get(l.email)
+    if (idExistente) {
+      // Ya existe en Auth: sólo se saltea si además tiene su profile; si no, quedó a medias.
+      const { data: p, error: pErr } = await supabase.from('profiles').select('rol').eq('id', idExistente).maybeSingle()
+      if (pErr) { console.log(`${l.email}\tERROR leyendo profile: ${pErr.message}`); errores++ }
+      else if (!p) { console.log(`${l.email}\tA MEDIAS: existe en Auth sin profile (id ${idExistente}). Revisar a mano.`); errores++ }
+      else console.log(`${l.email}\tSALTEADO: ya existe (rol ${p.rol})`)
+      continue
+    }
+    if (!COMMIT) { console.log(`${l.email}\tse crearía: "${l.nombre}", rol ${ROL}, sin DNI`); continue }
+
+    const { data, error } = await supabase.auth.admin.createUser({
+      email: l.email,
+      password,
+      email_confirm: true,
+      user_metadata: { nombre: l.nombre },
+    })
+    if (error || !data.user) { console.log(`${l.email}\tERROR Auth: ${error?.message}`); errores++; continue }
+
+    const { error: pErr } = await supabase.from('profiles').insert({
+      id: data.user.id,
+      nombre: l.nombre,
+      rol: ROL,
+      roles: [ROL],
+    })
+    if (pErr) {
+      const { error: dErr } = await supabase.auth.admin.deleteUser(data.user.id)
+      console.log(dErr
+        ? `${l.email}\tERROR profile: ${pErr.message}. Y NO se pudo borrar el usuario de Auth (id ${data.user.id}): ${dErr.message}. Revisar a mano.`
+        : `${l.email}\tERROR profile (se deshizo el usuario de Auth): ${pErr.message}`)
+      errores++
+      continue
+    }
+    console.log(`${l.email}\tCREADO: "${l.nombre}", rol ${ROL} (id ${data.user.id})`)
+  }
+  return errores ? 1 : 0
+}
+
+process.exitCode = await main()
