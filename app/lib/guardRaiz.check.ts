@@ -30,8 +30,8 @@ caso('cada rol va al mismo inicio que el mapa que reemplazó (_layout.tsx)', () 
     entrenador: '/(entrenador)/diario', manager: '/(manager)/diario',
     admin: '/(admin)/usuarios', secretaria: '/(secretaria)/diario',
     porteria: '/(porteria)/scanner', buffet: '/(porteria)/scanner',
-    // Canchero (2026-12-02): only the tennis tab, which has its own QR scan button.
-    canchero: '/(porteria)/tenis',
+    // Canchero: back to the scanner (2026-12-09); the tennis tab stays as a second tab.
+    canchero: '/(porteria)/scanner',
     cliente_gimnasio: '/(cliente-gimnasio)/carnet', socio: '/(socio)/carnet', tutor: '/(tutor)/carnet',
     // T23: sólo toma asistencia, entra directo a la lista.
     colaborador: '/(colaborador)/asistencia',

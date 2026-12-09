@@ -10,8 +10,6 @@ export default function PorteriaLayout() {
   const esBuffet = rol === 'buffet'
   // Reservas de tenis: sólo el Canchero hace el check-in de las canchas.
   const verTenis = FEATURES.tenis && rol === 'canchero'
-  // The canchero works only from Tenis (check-in by DNI or QR there); no generic scanner tab.
-  const verScanner = !verTenis
   // Manda los ingresos que se dejaron pasar sin conexión al volver la red o
   // la app a primer plano (ver useScanner).
   useSincronizacionOffline()
@@ -20,7 +18,7 @@ export default function PorteriaLayout() {
     <Tabs screenOptions={TAB_SCREEN_OPTIONS}>
       <Tabs.Screen
         name="scanner"
-        options={{ title: 'Escanear', href: verScanner ? undefined : null, tabBarIcon: ({ color, size }) => <Feather name="camera" size={size} color={color} /> }}
+        options={{ title: 'Escanear', tabBarIcon: ({ color, size }) => <Feather name="camera" size={size} color={color} /> }}
       />
       {/* Sólo Buffet publica promos — el resto de las cuentas Lector no ven esta tab */}
       <Tabs.Screen

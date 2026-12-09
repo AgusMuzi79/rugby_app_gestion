@@ -57,8 +57,8 @@ export const ROL_RUTA_INICIAL: Record<Rol, string> = {
   admin:       '/(admin)/usuarios',
   secretaria:  '/(secretaria)/diario',
   porteria:    '/(porteria)/scanner',
-  // Only the tennis tab (it has its own QR scan); the generic scanner is hidden for this role.
-  canchero:    '/(porteria)/tenis',
+  // Scanner ("socio al día") first; the Tenis tab is next to it (check-in of bookings).
+  canchero:    '/(porteria)/scanner',
   buffet:      '/(porteria)/scanner',
   pileta:      '/(porteria)/scanner',
   cliente_gimnasio: '/(cliente-gimnasio)/carnet',
