@@ -509,13 +509,15 @@ async function decidirIngreso(row: SocioRow, callerRol: string, paso: number | n
     if (consumoErr) {
       console.error('consumir_paso_totp:', consumoErr.message)
     } else if (consumido !== true) {
-      return jsonOk(respuestaDenegada(
-        ficha,
-        'Este código ya se usó. Esperá el código siguiente del carnet (cambia cada minuto).',
+      // Sin ficha a propósito: la tablet es autoservicio y quien reusa una
+      // captura ajena vería foto, nombre y deuda del dueño del carnet.
+      return jsonOk({
+        valido: false,
+        motivo: 'Este código ya se usó. Esperá el código siguiente del carnet (cambia cada minuto).',
         // La tablet lo usa para reconocer el reintento de su propio escaneo
         // que se cortó por timeout (el ingreso ya quedó registrado).
-        { codigo_ya_usado: true },
-      ))
+        codigo_ya_usado: true,
+      })
     }
   }
 

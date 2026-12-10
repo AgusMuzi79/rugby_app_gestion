@@ -48,6 +48,8 @@ Agus (2026-12-10): "que los lectores muestren todo, no solo lo de pileta, el est
   - T1: new pure helper `supabase/functions/socios-qr/ficha.ts` (`fichaSocio`, `nombresServicios`, `respuestaValida`, `respuestaDenegada`). `decidirIngreso` loads the services with one extra query (`cargarServicios`) in parallel with the service gate, turno and photo signing (no extra latency on the hot path; on error it logs and returns `[]`). The status denial (dado de baja) now also carries the card: it signs the photo and loads services in parallel before answering. Gate decisions, `accesos` logging, TOTP consumption, turnero and guests unchanged; response fields only added (`valido`/`motivo` always win over extras).
   - T2: `ScanResult.servicios`, `tieneFicha()` and `textoServicios()` in `veredictoScan.ts`. The scanner shows the card whenever the member was identified (valid or denied), the reason in the band for denials, a SERVICIOS row ("Sin servicios" when empty, hidden when an older `socios-qr` omits the field), ESTADO in red for moroso/inactivo, and the turno line only when the member passes. `useScanner` signs the photo for an old server also on denied results.
 
+- 2026-12-10 (parent): the "code already used" denial no longer carries the card. The gym tablet is self-service, so replaying someone else's captured carnet would show the owner's photo, name and debt. It keeps `{ valido: false, motivo, codigo_ya_usado: true }` as before. T3 docs commit: `5e3e324`.
+
 ## Verification evidence
 
 - `npx --yes tsx@4.20.6 supabase/functions/socios-qr/ficha.check.ts`: RED against a stub (`AssertionError` expected `['Gimnasio','Pileta']`, got `[]`), then GREEN 7 casos ok.
