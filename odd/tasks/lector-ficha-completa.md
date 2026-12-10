@@ -50,6 +50,8 @@ Agus (2026-12-10): "que los lectores muestren todo, no solo lo de pileta, el est
 
 - 2026-12-10 (parent): the "code already used" denial no longer carries the card. The gym tablet is self-service, so replaying someone else's captured carnet would show the owner's photo, name and debt. It keeps `{ valido: false, motivo, codigo_ya_usado: true }` as before. T3 docs commit: `5e3e324`.
 
+- 2026-12-10 (parent): native review (medium, consent granted, lens `review-reliability`) **approved** and acknowledged (lineage `review-943c861cfc2fc197`). Follow-up `4eb2f0a`: a pass always shows the card as before (`pasa || tieneFicha`), and the comments in `index.ts`/`ficha.ts` no longer say the used-code denial carries the card. Gate/list divergence finding checked: not a bug (both read `socio_servicios` with active services; Cliente Gimnasio passes by category, visible in the category row). Follow-up assessed `medium`, `review_due=false` (`under_budget`, 12 lines). Pending: no behavioral test of `decidirIngreso`; `deno check` unavailable.
+
 ## Verification evidence
 
 - `npx --yes tsx@4.20.6 supabase/functions/socios-qr/ficha.check.ts`: RED against a stub (`AssertionError` expected `['Gimnasio','Pileta']`, got `[]`), then GREEN 7 casos ok.
