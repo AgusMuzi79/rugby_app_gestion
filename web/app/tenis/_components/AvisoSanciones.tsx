@@ -1,12 +1,17 @@
 'use client'
 
 import { useEffect, useId, useRef } from 'react'
-import { AVISO_SANCIONES } from '@/lib/tenis'
+import { AVISO_SANCIONES, hoyArgentina, textoAvisoSanciones } from '@/lib/tenis'
 
 // Sanctions notice before a guest booking is sent. Native <dialog> opened
 // with showModal(): top layer, focus kept inside, rest of the page inert,
 // Escape closes it. Mounted open: the parent unmounts it to close it.
-export default function AvisoSanciones({ onVolver, onConfirmar }: { onVolver: () => void; onConfirmar: () => void }) {
+// `sancionesDesde` (config): before that date the text adds when sanctions start.
+export default function AvisoSanciones({ onVolver, onConfirmar, sancionesDesde }: {
+  onVolver: () => void
+  onConfirmar: () => void
+  sancionesDesde?: string | null
+}) {
   const ref = useRef<HTMLDialogElement>(null)
   const idTitulo = useId()
   const idTexto = useId()
@@ -42,7 +47,7 @@ export default function AvisoSanciones({ onVolver, onConfirmar }: { onVolver: ()
       className="m-auto w-[calc(100%-2rem)] max-w-md bg-card text-tinta border border-gris-claro p-6 backdrop:bg-dark/70"
     >
       <h2 id={idTitulo} className="font-playfair italic text-xl text-tinta mb-3">{AVISO_SANCIONES.titulo}</h2>
-      <p id={idTexto} className="font-lora text-sm text-tinta/80 leading-relaxed mb-6">{AVISO_SANCIONES.texto}</p>
+      <p id={idTexto} className="font-lora text-sm text-tinta/80 leading-relaxed mb-6">{textoAvisoSanciones(sancionesDesde, hoyArgentina())}</p>
       <div className="flex flex-col gap-3">
         <button
           type="button"

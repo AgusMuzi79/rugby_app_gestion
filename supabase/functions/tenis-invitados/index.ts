@@ -317,6 +317,8 @@ function configPublica(cfg: TenisConfig, horarios: HorarioSemana[], tipos: TipoB
     anticipacion_dias: cfg.anticipacion_dias,
     // Los no socios sólo reservan turnos que empiezan dentro de estas horas.
     anticipacion_invitado_horas: cfg.anticipacion_invitado_horas,
+    // Until this date a no-show only gets a notice (shown in the pre-booking warning).
+    sanciones_desde: cfg.sanciones_desde,
     dias_vista: diasVistaInvitado(cfg),
     hold_min: cfg.hold_min,
     comprobante_horas_antes: cfg.comprobante_horas_antes,

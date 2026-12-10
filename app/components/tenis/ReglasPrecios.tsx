@@ -4,7 +4,7 @@ import { colors } from '@/constants/theme'
 import { accionesTenis } from '@/hooks/useTenisGestor'
 import { accionesGestion } from '@/hooks/useTenisGestion'
 import { DIAS_SEMANA, parsearHorarios, validarHorarios, validarWhatsapp, type HorarioDia } from '@/lib/tenisGestion'
-import { esHoraValida, normalizarHora, type TenisConfig } from '@/lib/tenis'
+import { esFechaValida, esHoraValida, normalizarHora, type TenisConfig } from '@/lib/tenis'
 import { formatMonto } from '@/lib/formatoMonto'
 import { Aviso, Boton, Titulo, estilosTenis } from './ui'
 import { TiposBloque } from './TiposBloque'
@@ -81,11 +81,13 @@ export function ReglasPrecios({ config, onGuardado }: { config: TenisConfig; onG
   const [horarios, setHorarios] = useState<HorarioDia[] | null>(() => horariosDe(config))
   const [diasVista, setDiasVista] = useState(String(config.dias_vista))
   const [whatsapp, setWhatsapp] = useState(config.whatsapp_comprobantes ?? '')
+  const [sancionesDesde, setSancionesDesde] = useState(config.sanciones_desde)
 
   useEffect(() => {
     setForm(config); setTextos({})
     setHorarios(horariosDe(config)); setDiasVista(String(config.dias_vista))
     setWhatsapp(config.whatsapp_comprobantes ?? '')
+    setSancionesDesde(config.sanciones_desde)
   }, [config])
 
   function cambiarDia(dia: number, cambio: Partial<HorarioDia>) {
@@ -118,6 +120,9 @@ export function ReglasPrecios({ config, onGuardado }: { config: TenisConfig; onG
     const wa = validarWhatsapp(whatsapp)
     if (!wa.ok) { setError(wa.mensaje); return }
     nuevo.whatsapp_comprobantes = wa.valor
+    const desde = sancionesDesde.trim()
+    if (!esFechaValida(desde)) { setError('Revisá la fecha de las sanciones (AAAA-MM-DD).'); return }
+    nuevo.sanciones_desde = desde
     const vista = Number(diasVista)
     if (horariosN) {
       const e = validarHorarios(horariosN)
@@ -215,6 +220,20 @@ export function ReglasPrecios({ config, onGuardado }: { config: TenisConfig; onG
             ))}
           </View>
         ))}
+
+        <Titulo>SANCIONES</Titulo>
+        <Text style={estilosTenis.label}>SANCIONES POR NO PRESENTARSE DESDE</Text>
+        <TextInput
+          style={estilosTenis.input}
+          value={sancionesDesde}
+          onChangeText={setSancionesDesde}
+          autoCapitalize="none"
+          autoCorrect={false}
+          placeholder="AAAA-MM-DD"
+          placeholderTextColor={colors.muted}
+          accessibilityLabel="Sanciones por no presentarse desde (AAAA-MM-DD)"
+        />
+        <Text style={estilosTenis.mutedCard}>Antes de esta fecha, si no se registra el ingreso no se cobra ni se suma infracción: sólo se avisa.</Text>
 
         <Titulo>COBRO</Titulo>
         <Text style={estilosTenis.label}>ALIAS PARA TRANSFERENCIAS</Text>

@@ -53,6 +53,9 @@ export interface TenisConfig {
   // WhatsApp del club para que los invitados manden el comprobante (dígitos
   // con código de país). null = sin botón en la web.
   whatsapp_comprobantes:   string | null
+  // Desde esta fecha (AAAA-MM-DD) un no-show cobra al titular y suma
+  // infracción; antes sólo se avisa (migración 20261213000000).
+  sanciones_desde:         string
 }
 
 // Una fila de tenis_horarios (ISO 1 = lunes … 7 = domingo); activo = false:
@@ -96,6 +99,7 @@ export const CONFIG_DEFECTO: TenisConfig = {
   dias_vista: 7,
   horarios: [],
   whatsapp_comprobantes: null,
+  sanciones_desde: '2027-03-01',
 }
 
 export interface Cancha {
@@ -275,6 +279,8 @@ function hhmm(v: unknown, def: string): string {
   return t && /^\d{2}:\d{2}/.test(t) ? t.slice(0, 5) : def
 }
 
+const MESES_AVISO = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
+
 export function parsearConfig(raw: unknown): TenisConfig {
   if (!esObjeto(raw)) return { ...CONFIG_DEFECTO }
   const c: TenisConfig = { ...CONFIG_DEFECTO }
@@ -290,6 +296,7 @@ export function parsearConfig(raw: unknown): TenisConfig {
   if (typeof raw.alias_pago === 'string') c.alias_pago = raw.alias_pago
   if (typeof raw.bloquear_morosos === 'boolean') c.bloquear_morosos = raw.bloquear_morosos
   if (typeof raw.whatsapp_comprobantes === 'string') c.whatsapp_comprobantes = raw.whatsapp_comprobantes
+  if (typeof raw.sanciones_desde === 'string' && esFechaValida(raw.sanciones_desde)) c.sanciones_desde = raw.sanciones_desde
   c.horarios = parsearHorariosConfig(raw.horarios)
   return c
 }
@@ -1310,3 +1317,13 @@ export const AVISO_SANCIONES = {
   titulo: 'Antes de confirmar',
   texto:  'Si no cumplís con la reserva (no te presentás o los jugadores no están bien cargados), se aplican sanciones: la primera vez es un aviso y después podés quedar suspendido para reservar. Si no se presentan, el titular paga el turno de todos.',
 } as const
+
+// Texto del aviso: mientras hoy (AAAA-MM-DD, Argentina) sea anterior a
+// config.sanciones_desde, suma desde cuándo se sanciona y que escaneen el QR.
+// Sin fecha válida, el texto fijo. Mismo texto que web/lib/tenis.ts.
+export function textoAvisoSanciones(sancionesDesde: string | null | undefined, hoy: string): string {
+  if (!sancionesDesde || !esFechaValida(sancionesDesde) || hoy >= sancionesDesde) return AVISO_SANCIONES.texto
+  const [anio, mes, dia] = sancionesDesde.split('-')
+  return `${AVISO_SANCIONES.texto} Las sanciones por no presentarse empiezan a aplicarse desde el ${Number(dia)} de ` +
+    `${MESES_AVISO[Number(mes) - 1]} de ${anio}. Al llegar, pedile al canchero que te escanee el QR.`
+}

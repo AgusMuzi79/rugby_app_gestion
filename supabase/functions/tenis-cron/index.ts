@@ -5,13 +5,16 @@
 //   - vence los turnos de invitados no confirmados por mail ('vencida', sin aviso: nunca confirmaron),
 //   - cancela los 'pendiente_comprobante' que no subieron el comprobante a tiempo,
 //   - cierra los 'confirmada' cuyo turno terminó: 'jugada' si hubo check-in, si no 'no_show' (cargo
-//     completo al titular + infracción automática; la primera de una persona queda como advertencia),
+//     completo al titular + infracción automática; la primera de una persona queda como advertencia).
+//     Si el turno es anterior a tenis_config.sanciones_desde (migración 20261213000000), queda
+//     'no_show' sin cargo ni infracción y el aviso viene con sancion = false,
 //   - borra los intentos del rate limit de la web de más de 24 h,
 // y devuelve el resumen con el aviso de cada reserva (tenis_aviso: turno + titular con socio_id o
 // mail; ver parsearResumenProcesar en _shared/tenisReglas.ts). Acá sólo se avisa:
 //   - cancelada sin comprobante: mail al invitado titular y push a los socios jugadores,
 //   - no_show: push (socio) o mail (invitado) al titular con el cargo; si es su primera infracción,
-//     además el aviso de advertencia.
+//     además el aviso de advertencia. Antes de sanciones_desde, sólo "No registramos tu ingreso"
+//     (que escanee el QR y desde cuándo se sanciona). Textos en textoNoShow.
 //   - comprobante en revisión al terminar el turno (comprobantes_sin_revisar): sin aviso, sólo se
 //     cuenta (lo resuelve la gestora o el canchero desde la app).
 // Después manda los avisos de la outbox tenis_avisos_jugadores (migraciones 20261125000000 y
@@ -41,13 +44,13 @@ import {
   clasificarAvisosJugadores,
   describirTurno,
   escapeHtml,
-  formatoPesos,
   mailDestino,
   parsearAvisosGestores,
   parsearAvisosJugadores,
   parsearResumenProcesar,
   textoAvisoJugador,
   textoCancelacionTardia,
+  textoNoShow,
   type AvisoReserva,
   type TenisConfig,
 } from '../_shared/tenisReglas.ts'
@@ -244,20 +247,20 @@ Deno.serve(async (req: Request) => {
         }
       }
 
-      // No-shows: el titular responde por toda la reserva.
+      // No-shows: el titular responde por toda la reserva (antes de sanciones_desde, sólo aviso).
       for (const a of resumen.no_shows) {
         try {
-          const turno = turnoDe(a, cfg)
-          const texto = `No registramos ingreso a tu turno del ${turno}. Como titular, se te cargó lo que faltaba pagar de la reserva (todos los jugadores): ${formatoPesos(a.cargo_titular)}.`
+          const texto = textoNoShow(a, cfg)
+          const advertencia = a.sancion && a.advertencia
           if (a.titular.socio_id) {
             pushes.push({
               clave: `${a.reserva_id}:no_show`,
               socioId: a.titular.socio_id,
-              title: 'Tenis: no se presentaron al turno',
-              body: texto,
+              title: texto.title,
+              body: texto.body,
               data: { type: 'tenis_no_show', reserva_id: a.reserva_id },
             })
-            if (a.advertencia) {
+            if (advertencia) {
               pushes.push({
                 clave: `${a.reserva_id}:advertencia`,
                 socioId: a.titular.socio_id,
@@ -267,9 +270,9 @@ Deno.serve(async (req: Request) => {
               })
             }
           }
-          await mail(a, 'No se presentaron a tu turno de tenis — UNCAS', `
-            <p style="font-size:16px">${escapeHtml(texto)}</p>
-            ${a.advertencia ? `<p style="font-size:16px">${TEXTO_ADVERTENCIA}</p>` : ''}
+          await mail(a, texto.asunto, `
+            <p style="font-size:16px">${escapeHtml(texto.body)}</p>
+            ${advertencia ? `<p style="font-size:16px">${TEXTO_ADVERTENCIA}</p>` : ''}
             <p style="font-size:16px">Si hubo un error, escribile a la subcomisión de tenis.</p>
           `)
         } catch (e) {
@@ -307,7 +310,8 @@ Deno.serve(async (req: Request) => {
       comprobantes_vencidos: resumen.comprobantes_vencidos.length,
       jugadas: resumen.jugadas.length,
       no_shows: resumen.no_shows.length,
-      advertencias: resumen.no_shows.filter((a) => a.advertencia).length,
+      advertencias: resumen.no_shows.filter((a) => a.sancion && a.advertencia).length,
+      no_shows_sin_sancion: resumen.no_shows.filter((a) => !a.sancion).length,
       comprobantes_sin_revisar: resumen.comprobantes_sin_revisar.length,
       ...avisos,
       ...jugadores,
