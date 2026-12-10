@@ -221,8 +221,9 @@ async function handleGetSecretTutor(
 //
 // Respuesta: la ficha del socio (ficha.ts: nombre, número, categoría, estado,
 // semáforo, foto firmada y servicios activos). Va en los escaneos válidos y en
-// los rechazos de un socio identificado (baja, sin servicio, sin reserva,
-// código ya usado), con `valido: false` + `motivo`.
+// los rechazos de un socio identificado (baja, sin servicio, sin reserva), con
+// `valido: false` + `motivo`. "Código ya usado" va SIN ficha a propósito: la
+// tablet del gimnasio es autoservicio y una captura ajena mostraría al dueño.
 // Portería NUNCA recibe el totp_secret — solo validamos server-side.
 
 const SOCIO_SELECT = `

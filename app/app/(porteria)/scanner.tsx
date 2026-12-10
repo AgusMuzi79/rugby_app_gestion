@@ -254,7 +254,8 @@ export default function ScannerScreen() {
     const motivo   = result ? motivoVeredicto(result) : null
     // Socio identificado (pase o no): se muestra su ficha completa y, si no
     // pasa, el motivo va en la banda roja arriba de la ficha.
-    const conFicha = result ? tieneFicha(result) : false
+    // Un pase siempre muestra la ficha, como antes; un rechazo, sólo si identificó al socio.
+    const conFicha = result ? pasa || tieneFicha(result) : false
     const servicios = result ? textoServicios(result) : null
     const estadoFicha = result ? estadoVisual(result) : ''
 

@@ -1,8 +1,8 @@
 // Ficha del socio que ven los lectores (Gimnasio, Canchero, Buffet, Pileta):
 // foto, nombre, número, categoría, estado/semáforo y servicios activos. Va en
 // los escaneos válidos y también en los rechazos de un socio identificado
-// (sin servicio, sin reserva, código ya usado, dado de baja), así el lector
-// ve todo aunque no pase. Lógica pura (ficha.check.ts); los campos sólo se
+// (sin servicio, sin reserva, dado de baja), así el lector ve todo aunque no
+// pase. "Código ya usado" no lleva ficha (ver index.ts: privacidad en la tablet). Lógica pura (ficha.check.ts); los campos sólo se
 // suman, una app vieja ignora los que no conoce.
 
 import { nombreVisible } from '../_shared/nombre-padron.ts'
