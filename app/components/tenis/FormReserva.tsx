@@ -315,7 +315,7 @@ export function FormReserva({
             )}
           </ScrollView>
         </KeyboardAvoidingView>
-        <AvisoSanciones visible={avisando} onVolver={() => setAvisando(false)} onConfirmar={() => void confirmar()} />
+        <AvisoSanciones visible={avisando} sancionesDesde={config.sanciones_desde} onVolver={() => setAvisando(false)} onConfirmar={() => void confirmar()} />
       </SafeAreaView>
     </Modal>
   )
