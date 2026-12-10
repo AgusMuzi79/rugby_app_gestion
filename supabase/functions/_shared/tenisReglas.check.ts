@@ -69,6 +69,7 @@ import {
   formatoAnticipacion,
   parsearAvisosGestores,
   textoCancelacionTardia,
+  textoNoShow,
 } from './tenisReglas.ts'
 import {
   LIMITE_CONSULTA_IP,
@@ -403,6 +404,52 @@ await caso('resumen de tenis_procesar(): avisos con el titular, ids de jugadas, 
   assert.deepEqual(parsearResumenProcesar(null), {
     ahora: null, holds_vencidos: [], comprobantes_vencidos: [], jugadas: [], no_shows: [], comprobantes_sin_revisar: [],
   })
+})
+
+await caso('no-show: sancion y sanciones_desde del aviso (sin la clave, sanción como antes)', () => {
+  const id = '00000000-0000-4000-8000-000000000001'
+  const base = { reserva_id: id, cancha_nombre: '03', inicio: '2027-02-15T13:00:00+00:00', titular: {}, cargo_titular: 0 }
+  const r = parsearResumenProcesar({ no_shows: [
+    { ...base, sancion: false, sanciones_desde: '2027-03-01' },
+    { ...base, cargo_titular: 18000 },
+    { ...base, sancion: true, sanciones_desde: 'basura' },
+  ] })
+  assert.equal(r.no_shows[0].sancion, false)
+  assert.equal(r.no_shows[0].sanciones_desde, '2027-03-01')
+  assert.equal(r.no_shows[1].sancion, true)
+  assert.equal(r.no_shows[1].sanciones_desde, null)
+  assert.equal(r.no_shows[2].sancion, true)
+  assert.equal(r.no_shows[2].sanciones_desde, null)
+  // Config: la fecha de corte, 2027-03-01 por defecto; algo que no es una fecha, el default.
+  assert.equal(CFG.sanciones_desde, '2027-03-01')
+  assert.equal(configDesdeFila({ sanciones_desde: '2027-04-01' }).sanciones_desde, '2027-04-01')
+  assert.equal(configDesdeFila({ sanciones_desde: '2027-02-30' }).sanciones_desde, '2027-03-01')
+  assert.equal(configDesdeFila({ sanciones_desde: 20270401 }).sanciones_desde, '2027-03-01')
+})
+
+await caso('no-show: antes de sanciones_desde sólo avisa que escanee el QR; después, cargo + recordatorio', () => {
+  const aviso = {
+    reserva_id: '00000000-0000-4000-8000-000000000001', cancha_nombre: '03', inicio: ar('2027-02-15T10:00').toISOString(),
+    fin: null, modalidad: 'singles', origen: 'socio', estado: 'no_show', motivo: null,
+    titular: { socio_id: null, profile_id: null, invitado_id: null, nombre: 'Juan', email: null },
+    cargo_titular: 0, infraccion_id: null, advertencia: false, sancion: false, sanciones_desde: '2027-03-01',
+  }
+  const a = textoNoShow(aviso, CFG)
+  assert.equal(a.title, 'No registramos tu ingreso')
+  assert.equal(a.body, 'Parece que te olvidaste de escanear el QR al llegar a la cancha 03 el lunes 15/02 a las 10:05. ' +
+    'Desde el 01/03, si no se registra el ingreso se aplican las sanciones. Asegurate de que el canchero te escanee el QR.')
+  assert.equal(a.asunto, 'No registramos tu ingreso a tenis — UNCAS')
+  assert.doesNotMatch(a.body, /\$/)
+  // Sin fecha en el aviso usa la de la config; sin cancha ni inicio, igual se entiende.
+  const b = textoNoShow({ ...aviso, sanciones_desde: null, cancha_nombre: null, inicio: null }, { ...CFG, sanciones_desde: '2027-04-10' })
+  assert.equal(b.body, 'Parece que te olvidaste de escanear el QR al llegar a la cancha. ' +
+    'Desde el 10/04, si no se registra el ingreso se aplican las sanciones. Asegurate de que el canchero te escanee el QR.')
+  // Desde la fecha: el texto de siempre más el recordatorio del QR.
+  const c = textoNoShow({ ...aviso, inicio: ar('2027-03-01T18:00').toISOString(), sancion: true, cargo_titular: 18000 }, CFG)
+  assert.equal(c.title, 'Tenis: no se presentaron al turno')
+  assert.equal(c.body, 'No registramos ingreso a tu turno del lunes 01/03 18:05 · cancha 03. Como titular, se te cargó lo que ' +
+    `faltaba pagar de la reserva (todos los jugadores): ${formatoPesos(18000)}. Asegurate de que el canchero te escanee el QR al llegar.`)
+  assert.equal(c.asunto, 'No se presentaron a tu turno de tenis — UNCAS')
 })
 
 await caso('aviso "te sumaron": título, quién agregó, turno real (+5), cancha y modalidad', () => {

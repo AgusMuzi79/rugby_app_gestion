@@ -35,6 +35,11 @@ export interface TenisConfig {
   dias_vista: number
   /** WhatsApp del club para recibir comprobantes de invitados (dígitos con código de país); null = sin botón. */
   whatsapp_comprobantes: string | null
+  /**
+   * Desde esta fecha local (AAAA-MM-DD) un no-show cobra al titular y suma infracción; antes
+   * sólo se avisa (migración 20261213000000).
+   */
+  sanciones_desde: string
 }
 
 // Mismos defaults que la tabla tenis_config.
@@ -59,6 +64,7 @@ export const TENIS_CONFIG_DEFAULT: TenisConfig = {
   precio_nosocio_dobles: 18000,
   dias_vista: 7,
   whatsapp_comprobantes: null,
+  sanciones_desde: '2027-03-01',
 }
 
 /** Mezcla una fila de tenis_config (o null) con los defaults; ignora campos con tipo inesperado. */
@@ -72,6 +78,7 @@ export function configDesdeFila(fila: unknown): TenisConfig {
     if (typeof cfg[k] === 'string' && typeof v === 'string') (cfg as unknown as Record<string, unknown>)[k] = v
   }
   cfg.whatsapp_comprobantes = normalizarWhatsapp(f.whatsapp_comprobantes)
+  if (!fechaValida(cfg.sanciones_desde)) cfg.sanciones_desde = TENIS_CONFIG_DEFAULT.sanciones_desde
   return cfg
 }
 
@@ -541,6 +548,13 @@ export interface AvisoNoShow extends AvisoReserva {
   infraccion_id: string | null
   /** Primera infracción de la persona: queda como advertencia. */
   advertencia: boolean
+  /**
+   * false: el turno es anterior a sanciones_desde y sólo se avisa (sin cargo ni infracción).
+   * Sin la clave (base anterior), true: como hasta ahora.
+   */
+  sancion: boolean
+  /** tenis_config.sanciones_desde al procesar (AAAA-MM-DD); null si no vino o no se entiende. */
+  sanciones_desde: string | null
 }
 
 export interface ResumenProcesar {
@@ -615,6 +629,8 @@ export function parsearResumenProcesar(json: unknown): ResumenProcesar {
       cargo_titular: Number.isFinite(cargo) ? cargo : 0,
       infraccion_id: uuidONull(o.infraccion_id),
       advertencia: o.advertencia === true,
+      sancion: o.sancion !== false,
+      sanciones_desde: fechaValida(o.sanciones_desde) ? o.sanciones_desde : null,
     })
   }
   const sinRevisar: AvisoSinRevisar[] = []
@@ -644,6 +660,42 @@ export function describirTurno(inicio: Date, cancha: string | null, cfg: TenisCo
   const [, mes, dia] = fecha.split('-')
   const base = `${DIAS[diaSemanaIso(fecha) - 1]} ${dia}/${mes} ${horaInicioReal(inicio, cfg)}`
   return cancha ? `${base} · cancha ${cancha}` : base
+}
+
+/** "AAAA-MM-DD" → "DD/MM". */
+function diaMes(fecha: string): string {
+  const [, mes, dia] = fecha.split('-')
+  return `${dia}/${mes}`
+}
+
+/**
+ * Aviso al titular de un no-show (push y mail). Antes de sanciones_desde (sancion = false) sólo
+ * le recuerda que escanee el QR y desde cuándo se sanciona; después, el cargo de siempre más
+ * el recordatorio del QR.
+ */
+export function textoNoShow(a: AvisoNoShow, cfg: TenisConfig): { title: string; body: string; asunto: string } {
+  const inicio = a.inicio ? new Date(a.inicio) : null
+  const valido = inicio && !Number.isNaN(inicio.getTime()) ? inicio : null
+  if (!a.sancion) {
+    const fecha = valido ? fechaLocal(valido) : null
+    const cuando = fecha && valido ? ` el ${DIAS[diaSemanaIso(fecha) - 1]} ${diaMes(fecha)} a las ${horaInicioReal(valido, cfg)}` : ''
+    const cancha = a.cancha_nombre ? `la cancha ${a.cancha_nombre}` : 'la cancha'
+    const desde = a.sanciones_desde ?? (fechaValida(cfg.sanciones_desde) ? cfg.sanciones_desde : null)
+    const corte = desde ? `Desde el ${diaMes(desde)}` : 'Más adelante'
+    return {
+      title: 'No registramos tu ingreso',
+      body: `Parece que te olvidaste de escanear el QR al llegar a ${cancha}${cuando}. ` +
+        `${corte}, si no se registra el ingreso se aplican las sanciones. Asegurate de que el canchero te escanee el QR.`,
+      asunto: 'No registramos tu ingreso a tenis — UNCAS',
+    }
+  }
+  const turno = valido ? describirTurno(valido, a.cancha_nombre, cfg) : `cancha ${a.cancha_nombre ?? ''}`.trim()
+  return {
+    title: 'Tenis: no se presentaron al turno',
+    body: `No registramos ingreso a tu turno del ${turno}. Como titular, se te cargó lo que faltaba pagar de la reserva ` +
+      `(todos los jugadores): ${formatoPesos(a.cargo_titular)}. Asegurate de que el canchero te escanee el QR al llegar.`,
+    asunto: 'No se presentaron a tu turno de tenis — UNCAS',
+  }
 }
 
 // ─── Avisos a los jugadores: "te sumaron" y "cambió tu turno" ──────────────────
