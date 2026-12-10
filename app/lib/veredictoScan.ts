@@ -28,6 +28,8 @@ export interface ScanResult {
   foto_path?:    string | null
   foto_validada?: boolean
   foto_url?:     string | null   // URL firmada (la manda socios-qr)
+  // Nombres de los servicios activos (socios-qr; ausente en una versión vieja).
+  servicios?:    string[]
   turno?:        TurnoActual | null
   // No se pudo preguntar al server (red, timeout, sesión vencida): no se sabe.
   errorRed?:     boolean
@@ -117,6 +119,21 @@ export function motivoVeredicto(r: ScanResult): string | null {
     case 'sin_conexion':
       return r.motivo ?? 'No se pudo verificar: sin conexión. Probá de nuevo.'
   }
+}
+
+// ¿Se muestra la ficha del socio (foto, nombre, número, categoría, estado,
+// servicios)? Sí cuando socios-qr identificó al socio, pase o no pase (desde
+// la ficha completa en los rechazos). No en un reintento ya registrado, un
+// ingreso sin conexión o un rechazo sin socio (no encontrado, QR inválido).
+export function tieneFicha(r: ScanResult): boolean {
+  if (r.reintentoRegistrado || r.encoladoOffline || r.errorRed) return false
+  return !!r.numero_socio
+}
+
+// Línea de servicios de la ficha. null = el server no los mandó (versión vieja).
+export function textoServicios(r: ScanResult): string | null {
+  if (!Array.isArray(r.servicios)) return null
+  return r.servicios.length > 0 ? r.servicios.join(' · ') : 'Sin servicios'
 }
 
 // Lo que anuncia el lector de pantalla al llegar el resultado: el veredicto,

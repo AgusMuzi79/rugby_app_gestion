@@ -6,7 +6,7 @@ import { useAudioPlayer } from 'expo-audio'
 import { useNetInfo } from '@react-native-community/netinfo'
 import { Feather } from '@expo/vector-icons'
 import { useScanner, UMBRAL_INVITADO_REPETIDO, type InvitadoResult } from '@/hooks/useScanner'
-import { anuncioVeredicto, estadoVisual, motivoVeredicto, tituloVeredicto, veredicto, type Veredicto } from '@/lib/veredictoScan'
+import { anuncioVeredicto, estadoVisual, motivoVeredicto, textoServicios, tieneFicha, tituloVeredicto, veredicto, type Veredicto } from '@/lib/veredictoScan'
 import { normalizarDni, volverAlFormularioDni } from '@/lib/entradaDni'
 import { codigoManualAQR, normalizarCodigo, normalizarNumeroSocio } from '@/lib/qrCarnet'
 import { useAuthStore } from '@/stores/authStore'
@@ -252,6 +252,11 @@ export default function ScannerScreen() {
     const ui       = v ? VEREDICTO_UI[v] : null
     const pasa     = v === 'pasa' || v === 'pasa_aviso' || v === 'pasa_sin_validar'
     const motivo   = result ? motivoVeredicto(result) : null
+    // Socio identificado (pase o no): se muestra su ficha completa y, si no
+    // pasa, el motivo va en la banda roja arriba de la ficha.
+    const conFicha = result ? tieneFicha(result) : false
+    const servicios = result ? textoServicios(result) : null
+    const estadoFicha = result ? estadoVisual(result) : ''
 
     return (
       <View style={[s.root, { paddingTop: insets.top }]}>
@@ -282,7 +287,7 @@ export default function ScannerScreen() {
                 <Text style={[s.resultBandText, { color: ui.fg }, esTablet && s.resultBandTextTablet]}>
                   {tituloVeredicto(result)}
                 </Text>
-                {pasa && !!motivo && (
+                {(pasa || conFicha) && !!motivo && (
                   <Text style={[s.resultBandMotivo, { color: ui.fg }, esTablet && s.resultBandMotivoTablet]}>
                     {motivo}
                   </Text>
@@ -291,7 +296,7 @@ export default function ScannerScreen() {
             </View>
 
             {/* Reintento ya registrado o ingreso sin conexión: no hay ficha del socio, el motivo va en la banda. */}
-            {result.reintentoRegistrado || result.encoladoOffline ? null : pasa ? (
+            {result.reintentoRegistrado || result.encoladoOffline ? null : conFicha ? (
               <View style={[s.resultBody, esTablet && s.resultBodyTablet]}>
                 {/* Foto */}
                 {fotoUrl ? (
@@ -319,12 +324,25 @@ export default function ScannerScreen() {
                     <Text style={[
                       s.resultValor,
                       esTablet && s.resultValorTablet,
-                      estadoVisual(result) === 'moroso' && { color: colors.rojoTexto },
+                      (estadoFicha === 'moroso' || estadoFicha === 'inactivo') && { color: colors.rojoTexto },
                     ]}>
-                      {estadoVisual(result).toUpperCase()}
+                      {estadoFicha.toUpperCase() || '—'}
                     </Text>
                   </View>
-                  {!!result.turno?.mensaje && (
+                  {servicios !== null && (
+                    <View style={s.resultRow}>
+                      <Text style={[s.resultLabel, esTablet && s.resultLabelTablet]}>SERVICIOS</Text>
+                      <Text style={[
+                        s.resultValor,
+                        esTablet && s.resultValorTablet,
+                        result.servicios?.length === 0 && { color: MUTED },
+                      ]}>
+                        {servicios}
+                      </Text>
+                    </View>
+                  )}
+                  {/* En un rechazo el mensaje del turno ya es el motivo de la banda. */}
+                  {pasa && !!result.turno?.mensaje && (
                     <Text style={[
                       s.turnoLinea,
                       esTablet && s.turnoLineaTablet,

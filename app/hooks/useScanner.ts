@@ -115,8 +115,10 @@ export function useScanner() {
     // para no volver a disparar el sonido ni el auto-reset de la pantalla.
     // No se espera: validar (y el handleQR que la llama) termina con el
     // veredicto, así un escaneo nuevo nunca convive con la cola de éste.
+    // También en un rechazo con ficha (socios-qr manda la ficha completa aunque
+    // el socio no pase; una versión que la manda ya trae `foto_url`).
     setFotoTardia(null)
-    const fotoPath = sr.valido && sr.foto_url === undefined ? sr.foto_path : undefined
+    const fotoPath = sr.foto_url === undefined && !sr.errorRed ? sr.foto_path : undefined
     if (fotoPath) {
       const para = sr
       void (async () => {
