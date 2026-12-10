@@ -60,6 +60,7 @@ import { nombreVisible } from '../_shared/nombre-padron.ts'
 import { motivoRechazoPorEstado } from '../_shared/estado-acceso.ts'
 import { normalizarDni } from '../_shared/login-identificador.ts'
 import { pasaPorCategoria, servicioRequeridoPorRol, type ServicioRequerido } from './servicio-por-rol.ts'
+import { fichaSocio, nombresServicios, respuestaDenegada, respuestaValida } from './ficha.ts'
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
@@ -218,7 +219,10 @@ async function handleGetSecretTutor(
 // Formato del QR: "{numero_socio}:{totp_code_6_digits}"
 // La app envía numero_socio y code separados (el parseo lo hace la app).
 //
-// Respuesta exitosa: nombre, foto_path (para mostrar la cara), categoria, estado.
+// Respuesta: la ficha del socio (ficha.ts: nombre, número, categoría, estado,
+// semáforo, foto firmada y servicios activos). Va en los escaneos válidos y en
+// los rechazos de un socio identificado (baja, sin servicio, sin reserva,
+// código ya usado), con `valido: false` + `motivo`.
 // Portería NUNCA recibe el totp_secret — solo validamos server-side.
 
 const SOCIO_SELECT = `
@@ -251,17 +255,24 @@ type SocioRow = {
   profiles: { nombre: string } | null
 }
 
-function socioResponse(socio: SocioRow) {
-  return {
-    valido:        true,
-    // Mismo nombre que el carnet: el del padrón, con el del perfil de respaldo.
-    nombre:        nombreVisible(socio.nombre_padron, socio.profiles?.nombre),
-    numero_socio:  socio.numero_socio,
-    estado:        socio.estado,
-    semaforo:      socio.semaforo,
-    foto_path:     socio.foto_path,
-    foto_validada: socio.foto_validada,
-    categoria:     socio.categorias_socio?.nombre ?? '—',
+// Servicios activos del socio para la ficha del lector (sólo informativo: el
+// gate de servicio sigue en tieneServicioRequerido). Si la consulta falla se
+// loguea y va [] — nunca frena el escaneo.
+async function cargarServicios(socioId: string): Promise<string[]> {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('socio_servicios')
+      .select('servicios_opcionales!inner(nombre, activo)')
+      .eq('socio_id', socioId)
+      .eq('servicios_opcionales.activo', true)
+    if (error) {
+      console.error('servicios-ficha:', error.message)
+      return []
+    }
+    return nombresServicios(data)
+  } catch (e) {
+    console.error('servicios-ficha:', e instanceof Error ? e.message : String(e))
+    return []
   }
 }
 
@@ -449,34 +460,41 @@ function esNoEncontrado(error: { code?: string } | null): boolean {
 // del código sigue esperándose ANTES de decir "pasa" (es el control de reuso).
 async function decidirIngreso(row: SocioRow, callerRol: string, paso: number | null): Promise<Response> {
   // Dado de baja: no pasa en ningún lector (antes salía verde "AL DÍA").
+  // La ficha (foto + servicios) va también en los rechazos: el lector ve todo
+  // aunque el socio no pase. Ninguna de las dos cargas tira.
   const motivoEstado = motivoRechazoPorEstado(row.estado)
-  if (motivoEstado) return jsonOk({ valido: false, motivo: motivoEstado, estado: row.estado })
+  if (motivoEstado) {
+    const [fotoBaja, serviciosBaja] = await Promise.all([firmarFoto(row.foto_path), cargarServicios(row.id)])
+    return jsonOk(respuestaDenegada(fichaSocio(row, fotoBaja, serviciosBaja), motivoEstado))
+  }
 
   // Turnero y consumo del código: sólo en el gimnasio (no en la pileta).
   const esGimnasio = callerRol === 'porteria'
   // Gimnasio y Pileta exigen su servicio; Canchero/Buffet/staff, ninguno.
   const servicio = servicioRequeridoPorRol(callerRol)
-  const [tieneServicio, turno, fotoUrl] = await Promise.all([
+  const [tieneServicio, turno, fotoUrl, servicios] = await Promise.all([
     servicio ? tieneServicioRequerido(row.id, row.categorias_socio?.nombre ?? null, servicio) : Promise.resolve(true),
     // FAIL-OPEN, nunca tira (ver obtenerTurno).
     esGimnasio ? obtenerTurno(row.id) : Promise.resolve(null),
     firmarFoto(row.foto_path),
+    cargarServicios(row.id),
   ])
+  const ficha = fichaSocio(row, fotoUrl, servicios)
 
   if (servicio && tieneServicio === null) return jsonError(500, servicio.errorConsulta)
   if (servicio && !tieneServicio) {
     await enSegundoPlano(registrarAcceso(row.id, row.semaforo, callerRol, { sinServicio: true, motivoRechazo: 'Sin servicio' }))
-    return jsonOk({ valido: false, motivo: servicio.motivo })
+    return jsonOk(respuestaDenegada(ficha, servicio.motivo))
   }
 
   // Turnero: sólo después del gate de servicio (que conserva la prioridad).
   if (turno?.bloquear) {
     await enSegundoPlano(registrarAcceso(row.id, row.semaforo, callerRol, { sinReserva: true, motivoRechazo: 'Sin reserva' }))
-    return jsonOk({
-      valido: false,
-      motivo: turno.mensaje || 'No tenés una reserva para este horario. Reservá desde la app.',
-      turno,
-    })
+    return jsonOk(respuestaDenegada(
+      ficha,
+      turno.mensaje || 'No tenés una reserva para este horario. Reservá desde la app.',
+      { turno },
+    ))
   }
 
   // Un código abre una sola vez en el gimnasio (autoservicio: nadie mira la
@@ -491,20 +509,20 @@ async function decidirIngreso(row: SocioRow, callerRol: string, paso: number | n
     if (consumoErr) {
       console.error('consumir_paso_totp:', consumoErr.message)
     } else if (consumido !== true) {
-      return jsonOk({
-        valido: false,
+      return jsonOk(respuestaDenegada(
+        ficha,
+        'Este código ya se usó. Esperá el código siguiente del carnet (cambia cada minuto).',
         // La tablet lo usa para reconocer el reintento de su propio escaneo
         // que se cortó por timeout (el ingreso ya quedó registrado).
-        codigo_ya_usado: true,
-        motivo: 'Este código ya se usó. Esperá el código siguiente del carnet (cambia cada minuto).',
-      })
+        { codigo_ya_usado: true },
+      ))
     }
   }
 
   // registrarAcceso ignora a secretaria/admin/subcomision (sin punto).
   await enSegundoPlano(registrarAcceso(row.id, row.semaforo, callerRol, { sinReserva: turno?.estado === 'sin_reserva' }))
 
-  return jsonOk({ ...socioResponse(row), foto_url: fotoUrl, turno })
+  return jsonOk(respuestaValida(ficha, { turno }))
 }
 
 async function handleValidate(
