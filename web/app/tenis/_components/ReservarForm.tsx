@@ -586,7 +586,9 @@ export default function ReservarForm() {
           </button>
         </div>
       </div>
-      {avisando && <AvisoSanciones onVolver={() => setAvisando(false)} onConfirmar={() => void reservar()} />}
+      {avisando && (
+        <AvisoSanciones sancionesDesde={config.sanciones_desde} onVolver={() => setAvisando(false)} onConfirmar={() => void reservar()} />
+      )}
     </form>
   )
 }

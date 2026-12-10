@@ -7,6 +7,7 @@ import { tenis, tenisBloque } from '../constants/theme'
 import { CONTRASTE_TEXTO_AA, contraste } from './contraste'
 import {
   AVISO_SANCIONES,
+  textoAvisoSanciones,
   CODIGOS_TENIS,
   CONFIG_DEFECTO,
   bloquesPorCancha,
@@ -726,6 +727,23 @@ caso('AVISO_SANCIONES: avisa de sanciones, suspensión y que paga el titular', (
   assert.match(AVISO_SANCIONES.texto, /sanciones/)
   assert.match(AVISO_SANCIONES.texto, /suspendido/)
   assert.match(AVISO_SANCIONES.texto, /titular/)
+})
+
+caso('sanciones_desde: before the date the warning adds when sanctions start and the QR reminder', () => {
+  assert.equal(CONFIG_DEFECTO.sanciones_desde, '2027-03-01')
+  assert.equal(parsearConfig({ sanciones_desde: '2027-04-10' }).sanciones_desde, '2027-04-10')
+  assert.equal(parsearConfig({ sanciones_desde: '2027-02-30' }).sanciones_desde, '2027-03-01')
+  assert.equal(parsearConfig({ sanciones_desde: 5 } as never).sanciones_desde, '2027-03-01')
+  const linea = ' Las sanciones por no presentarse empiezan a aplicarse desde el 1 de marzo de 2027. ' +
+    'Al llegar, pedile al canchero que te escanee el QR.'
+  assert.equal(textoAvisoSanciones('2027-03-01', '2027-01-15'), AVISO_SANCIONES.texto + linea)
+  assert.equal(textoAvisoSanciones('2027-03-01', '2027-02-28'), AVISO_SANCIONES.texto + linea)
+  // From the date on (or without a valid date), the static text.
+  assert.equal(textoAvisoSanciones('2027-03-01', '2027-03-01'), AVISO_SANCIONES.texto)
+  assert.equal(textoAvisoSanciones(null, '2027-01-15'), AVISO_SANCIONES.texto)
+  assert.equal(textoAvisoSanciones(undefined, '2027-01-15'), AVISO_SANCIONES.texto)
+  assert.equal(textoAvisoSanciones('basura', '2027-01-15'), AVISO_SANCIONES.texto)
+  assert.match(textoAvisoSanciones('2027-12-05', '2027-06-01'), /desde el 5 de diciembre de 2027\./)
 })
 
 caso('cobro después de editar: monto cobrado y diferencia del resumen', () => {

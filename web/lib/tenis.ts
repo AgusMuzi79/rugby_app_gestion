@@ -28,6 +28,9 @@ export type TenisConfig = {
   // Club WhatsApp that receives transfer receipts (digits with country code).
   // null = no "send by WhatsApp" button.
   whatsapp_comprobantes: string | null
+  // From this date (YYYY-MM-DD) a no-show charges the holder and adds an
+  // infraction; before it, only a notice (migration 20261213000000).
+  sanciones_desde: string
 }
 
 // Defaults of tenis_config (shared contract). The function's `config` wins.
@@ -47,6 +50,16 @@ export const CONFIG_DEFAULT: TenisConfig = {
   precio_nosocio_dobles: 18000,
   dias_vista: 0,
   whatsapp_comprobantes: null,
+  sanciones_desde: '2027-03-01',
+}
+
+const MESES_AVISO = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
+
+// 'YYYY-MM-DD' that exists in the calendar.
+function esFechaAviso(f: unknown): f is string {
+  if (typeof f !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(f)) return false
+  const d = new Date(`${f}T00:00:00Z`)
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === f
 }
 
 // Each server value replaces the default only when it has the right type
@@ -69,6 +82,7 @@ export function configDesde(parcial: Partial<TenisConfig> | null | undefined): T
   c.hora_desde = c.hora_desde.slice(0, 5)
   c.hora_hasta = c.hora_hasta.slice(0, 5)
   c.whatsapp_comprobantes = normalizarWhatsapp(c.whatsapp_comprobantes)
+  if (!esFechaAviso(c.sanciones_desde)) c.sanciones_desde = CONFIG_DEFAULT.sanciones_desde
   return c
 }
 
@@ -572,6 +586,16 @@ export const AVISO_SANCIONES = {
   titulo: 'Antes de confirmar',
   texto:  'Si no cumplís con la reserva (no te presentás o los jugadores no están bien cargados), se aplican sanciones: la primera vez es un aviso y después podés quedar suspendido para reservar. Si no se presentan, el titular paga el turno de todos.',
 } as const
+
+// Notice copy: while today (YYYY-MM-DD, Argentina) is before
+// config.sanciones_desde, adds when sanctions start and the QR reminder.
+// Without a valid date, the static text. Same copy as app/lib/tenis.ts.
+export function textoAvisoSanciones(sancionesDesde: string | null | undefined, hoy: string): string {
+  if (!esFechaAviso(sancionesDesde) || hoy >= sancionesDesde) return AVISO_SANCIONES.texto
+  const [anio, mes, dia] = sancionesDesde.split('-')
+  return `${AVISO_SANCIONES.texto} Las sanciones por no presentarse empiezan a aplicarse desde el ${Number(dia)} de ` +
+    `${MESES_AVISO[Number(mes) - 1]} de ${anio}. Al llegar, pedile al canchero que te escanee el QR.`
+}
 
 // ---------- grid and week like the member view (P16) ----------
 // Mirror of app/lib/tenis.ts + app/lib/tenisGrilla.ts for the public page.
