@@ -52,6 +52,8 @@ Agus (2026-12-10): "que los lectores muestren todo, no solo lo de pileta, el est
 
 - 2026-12-10 (parent): native review (medium, consent granted, lens `review-reliability`) **approved** and acknowledged (lineage `review-943c861cfc2fc197`). Follow-up `4eb2f0a`: a pass always shows the card as before (`pasa || tieneFicha`), and the comments in `index.ts`/`ficha.ts` no longer say the used-code denial carries the card. Gate/list divergence finding checked: not a bug (both read `socio_servicios` with active services; Cliente Gimnasio passes by category, visible in the category row). Follow-up assessed `medium`, `review_due=false` (`under_budget`, 12 lines). Pending: no behavioral test of `decidirIngreso`; `deno check` unavailable.
 
+- 2026-12-10 (parent): second native review over the whole branch (lineage `review-bcce3a025dc189c1`) **approved** and acknowledged. Follow-ups, not done: (1) if the services query fails, show no SERVICIOS row instead of "Sin servicios" (return `null`/omit the field); (2) a behavioral test of `decidirIngreso`, including that the used-code denial never carries the card.
+
 ## Verification evidence
 
 - `npx --yes tsx@4.20.6 supabase/functions/socios-qr/ficha.check.ts`: RED against a stub (`AssertionError` expected `['Gimnasio','Pileta']`, got `[]`), then GREEN 7 casos ok.
