@@ -2,7 +2,7 @@
 //   npx --yes tsx app/lib/veredictoScan.check.ts
 
 import assert from 'node:assert/strict'
-import { anuncioVeredicto, cortadoTrasResultado, debeEncolarOffline, resolverReintento, resultadoEncoladoOffline, resultadoErrorRed, tituloVeredicto, veredicto, motivoVeredicto, type EscaneoCortado, type ScanResult } from './veredictoScan'
+import { anuncioVeredicto, cortadoTrasResultado, debeEncolarOffline, estadoVisual, resolverReintento, resultadoEncoladoOffline, resultadoErrorRed, tieneFicha, textoServicios, tituloVeredicto, veredicto, motivoVeredicto, type EscaneoCortado, type ScanResult } from './veredictoScan'
 
 let casos = 0
 function caso(nombre: string, fn: () => void) {
@@ -109,6 +109,40 @@ caso('encolado → SIN CONEXIÓN · INGRESO REGISTRADO SIN VALIDAR, pide mirar a
 caso('el SIN CONEXIÓN que no deja pasar sigue igual (sesión vencida, servidor caído, no se pudo encolar)', () => {
   assert.equal(veredicto(resultadoErrorRed(401)), 'sin_conexion')
   assert.equal(tituloVeredicto(resultadoErrorRed(undefined)), 'SIN CONEXIÓN')
+})
+
+// ─── Ficha completa también en los rechazos ──────────────────────────────────
+
+const sinPileta: ScanResult = {
+  valido: false,
+  motivo: 'No tenés la temporada de Pileta habilitada. Consultá en Secretaría.',
+  nombre: 'Ana', numero_socio: '1234', estado: 'activo', semaforo: 'rojo', categoria: 'Activo',
+  servicios: ['Gimnasio'],
+}
+
+caso('un rechazo de un socio identificado muestra la ficha; uno sin socio, no', () => {
+  assert.equal(tieneFicha(alDia), false) // sin numero_socio no hay a quién mostrar
+  assert.equal(tieneFicha({ ...alDia, numero_socio: '1' }), true)
+  assert.equal(tieneFicha(sinPileta), true)
+  assert.equal(tieneFicha({ valido: false, motivo: 'Socio no encontrado' }), false)
+  assert.equal(tieneFicha({ valido: false, motivo: 'Código QR inválido o expirado' }), false)
+  assert.equal(tieneFicha(resultadoErrorRed(undefined)), false)
+  assert.equal(tieneFicha(resultadoEncoladoOffline()), false)
+  assert.equal(tieneFicha({ valido: true, reintentoRegistrado: true }), false)
+})
+
+caso('rechazo con ficha: sigue NO PUEDE PASAR con el motivo del server y el estado de cuota visible', () => {
+  assert.equal(veredicto(sinPileta), 'no_pasa')
+  assert.equal(tituloVeredicto(sinPileta), 'NO PUEDE PASAR')
+  assert.equal(motivoVeredicto(sinPileta), sinPileta.motivo)
+  assert.equal(estadoVisual(sinPileta), 'moroso')
+})
+
+caso('servicios: lista, "Sin servicios" o nada si el server no los manda (versión vieja)', () => {
+  assert.equal(textoServicios(sinPileta), 'Gimnasio')
+  assert.equal(textoServicios({ ...sinPileta, servicios: ['Gimnasio', 'Pileta'] }), 'Gimnasio · Pileta')
+  assert.equal(textoServicios({ ...sinPileta, servicios: [] }), 'Sin servicios')
+  assert.equal(textoServicios({ ...sinPileta, servicios: undefined }), null)
 })
 
 console.log(`\n${casos} casos ok`)
