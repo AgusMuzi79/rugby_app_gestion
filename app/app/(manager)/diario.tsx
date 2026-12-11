@@ -10,6 +10,7 @@ import { formatMonto } from '@/components/eventos/estilo'
 import { montoSugeridoDe } from '@/lib/montoSugerido'
 import { useDiarioManager, type EventoProgreso, type UltimoFichaje } from '@/hooks/useDiarioManager'
 import { colors, fonts } from '@/constants/theme'
+import { nombrePila } from '@/lib/nombrePadron'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -142,7 +143,7 @@ export default function DiarioManagerScreen() {
 
   const eventosLocales  = data.eventos.filter(e => !e.esGlobal)
   const eventosGlobales = data.eventos.filter(e => e.esGlobal)
-  const primerNombre    = data.nombre.split(' ')[0] || '—'
+  const primerNombre    = nombrePila(data.nombre) || '—'
 
   return (
     <ScrollView

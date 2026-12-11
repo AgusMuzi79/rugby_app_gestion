@@ -11,6 +11,7 @@ import { ErrorCarga } from '@/components/shared/ErrorCarga'
 import { useDiarioSubcomision, type CronicaItem } from '@/hooks/useDiarioSubcomision'
 import { colors, fonts } from '@/constants/theme'
 import { FEATURES } from '@/constants/features'
+import { nombrePila } from '@/lib/nombrePadron'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -116,7 +117,7 @@ export default function DiarioSubcomisionScreen() {
   const insets = useSafeAreaInsets()
   const { loading, refrescando, data, errorCarga, refetch } = useDiarioSubcomision()
 
-  const primerNombre = data.nombre.split(' ')[0] || '—'
+  const primerNombre = nombrePila(data.nombre) || '—'
 
   return (
     <ScrollView

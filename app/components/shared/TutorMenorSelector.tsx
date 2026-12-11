@@ -2,6 +2,7 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
 import { useAuthStore } from '@/stores/authStore'
 import { useTutorStore } from '@/stores/tutorStore'
 import { colors, fonts } from '@/constants/theme'
+import { etiquetasFamilia } from '@/lib/nombrePadron'
 
 // Shown on the shared socio screens only when the logged-in user is a tutor:
 // which minor's data is on screen, and chips to switch when there is more
@@ -13,6 +14,8 @@ export function TutorMenorSelector() {
   const seleccionar   = useTutorStore(s => s.setSocioSeleccionado)
 
   if (!esTutor || menores.length === 0) return null
+
+  const etiquetas = etiquetasFamilia(menores.map(m => m.nombre))
 
   if (menores.length === 1) {
     const menor = menores[0]
@@ -28,7 +31,7 @@ export function TutorMenorSelector() {
 
   return (
     <View style={s.chipsRow}>
-      {menores.map(m => {
+      {menores.map((m, i) => {
         const activo = m.id === seleccionadoId
         return (
           <TouchableOpacity
@@ -40,7 +43,7 @@ export function TutorMenorSelector() {
             accessibilityState={{ selected: activo }}
           >
             <Text style={[s.chipTexto, activo && s.chipTextoActivo]} numberOfLines={1}>
-              {m.nombre.split(' ')[0]}
+              {etiquetas[i]}
             </Text>
           </TouchableOpacity>
         )

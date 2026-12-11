@@ -7,6 +7,7 @@ import { Header } from '@/components/shared/Header'
 import { useCarnet } from '@/hooks/useCarnet'
 import { QRCarnet, CuentaRegresivaQR } from '@/components/socio/CarnetQR'
 import { colors, fonts } from '@/constants/theme'
+import { nombrePila } from '@/lib/nombrePadron'
 
 // Carnet de Cliente Gimnasio (2026-09-11) — versión simplificada del carnet
 // de socio: mismo QR/TOTP (reusa useCarnet tal cual, es agnóstico de rol),
@@ -91,7 +92,7 @@ export default function CarnetClienteGimnasioScreen() {
 
       <View style={s.saludoContainer}>
         <Text style={s.saludoTexto}>
-          Tu carnet{data ? `, ${data.nombre.split(' ')[0]}.` : '.'}
+          Tu carnet{data ? `, ${nombrePila(data.nombre)}.` : '.'}
         </Text>
         <View style={s.divider} />
       </View>

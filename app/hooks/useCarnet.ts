@@ -3,7 +3,7 @@ import * as SecureStore from 'expo-secure-store'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/authStore'
-import { esColumnaInexistente, nombreCarnet } from '@/lib/nombrePadron'
+import { esColumnaInexistente, etiquetasFamilia, nombreCarnet } from '@/lib/nombrePadron'
 import {
   carnetLocal, claveCacheCarnet, etiquetaSinConexion, parsearCache, serializarCache, trasFalloDeRed,
   type CarnetBase, type CarnetData,
@@ -20,8 +20,10 @@ export function totpSecretKey(userId: string): string {
 }
 
 export interface DependienteMenor {
-  id:     string
-  nombre: string
+  id:       string
+  nombre:   string
+  // Short label for the selector chip (see etiquetasFamilia).
+  etiqueta: string
 }
 
 // Titular de grupo familiar viendo el carnet de un hijo menor de 13 (sin
@@ -40,7 +42,8 @@ export function useDependientesMenores() {
     ;(async () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const db = supabase as any
-      const { data: propio } = await db.from('socios').select('id').eq('profile_id', userId).single()
+      let { data: propio, error: errPropio } = await db.from('socios').select('id, nombre_padron').eq('profile_id', userId).single()
+      if (esColumnaInexistente(errPropio)) ({ data: propio } = await db.from('socios').select('id').eq('profile_id', userId).single())
       if (!propio || cancelado) return
       const dependientesQuery = (conPadron: boolean) => db
         .from('socios')
@@ -52,10 +55,12 @@ export function useDependientesMenores() {
       // Migración de nombre_padron todavía sin aplicar: se repite sin la columna.
       if (esColumnaInexistente(error)) ({ data } = await dependientesQuery(false))
       if (cancelado) return
-      const lista: DependienteMenor[] = (data ?? []).map((d: { id: string; nombre_padron?: string | null; profiles: { nombre: string } | null }) => ({
+      const filas = (data ?? []).map((d: { id: string; nombre_padron?: string | null; profiles: { nombre: string } | null }) => ({
         id:     d.id,
         nombre: nombreCarnet(d.nombre_padron, d.profiles?.nombre),
       }))
+      const etiquetas = etiquetasFamilia(filas.map((f: { nombre: string }) => f.nombre), propio.nombre_padron)
+      const lista: DependienteMenor[] = filas.map((f: { id: string; nombre: string }, i: number) => ({ ...f, etiqueta: etiquetas[i] }))
       setDependientes(lista)
     })()
     return () => { cancelado = true }

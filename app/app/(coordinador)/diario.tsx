@@ -16,6 +16,7 @@ import {
 } from '@/hooks/useDiarioCoordinador'
 import { colors, fonts } from '@/constants/theme'
 import { etiquetaEvento } from '@/lib/tipoEvento'
+import { nombrePila } from '@/lib/nombrePadron'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -136,7 +137,7 @@ export default function DiarioCoordinadorScreen() {
     )
   }
 
-  const primerNombre    = data.nombre.split(' ')[0] || '—'
+  const primerNombre    = nombrePila(data.nombre) || '—'
   const divPrincipal    = data.divisiones[0]?.nombre ?? ''
   const metaDivisiones  = data.divisiones.length === 1
     ? divPrincipal

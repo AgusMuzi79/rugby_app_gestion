@@ -16,6 +16,7 @@ import { useSocioObjetivo } from '@/hooks/useSocioObjetivo'
 import { useBeneficios, useGrupoBeneficios } from '@/hooks/useBeneficios'
 import { colors, fonts } from '@/constants/theme'
 import { SOCIOS_BADGE_J } from '@/constants/carnetBadge'
+import { nombrePila } from '@/lib/nombrePadron'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -243,7 +244,7 @@ export default function CarnetScreen() {
 
       <View style={s.saludoContainer}>
         <Text style={s.saludoTexto}>
-          {esCarnetAjeno ? 'Carnet' : 'Tu carnet'}{data ? `, ${data.nombre.split(' ')[0]}.` : '.'}
+          {esCarnetAjeno ? 'Carnet' : 'Tu carnet'}{data ? `, ${nombrePila(data.nombre)}.` : '.'}
         </Text>
         <View style={s.divider} />
       </View>
@@ -273,7 +274,7 @@ export default function CarnetScreen() {
               accessibilityState={{ selected: verComoId === d.id }}
             >
               <Text style={[s.familiaChipTexto, verComoId === d.id && s.familiaChipTextoActivo]} numberOfLines={1}>
-                {d.nombre.split(' ')[0]}
+                {d.etiqueta}
               </Text>
             </TouchableOpacity>
           ))}
