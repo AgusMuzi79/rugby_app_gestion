@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Feather } from '@expo/vector-icons'
 import { Header } from '@/components/shared/Header'
 import { ErrorCarga } from '@/components/shared/ErrorCarga'
+import { SelectorImagenesNoticia } from '@/components/shared/SelectorImagenesNoticia'
 import { useNoticias, type Noticia } from '@/hooks/useNoticias'
 import { colors, fonts } from '@/constants/theme'
 
@@ -51,6 +52,9 @@ function NoticiaRow({
         </Text>
         <Text style={s.rowMeta}>
           {tiempoRelativo(noticia.created_at)} · {noticia.autor}
+          {noticia.imagenes.length > 0
+            ? ` · ${noticia.imagenes.length} ${noticia.imagenes.length === 1 ? 'IMAGEN' : 'IMÁGENES'}`
+            : ''}
         </Text>
       </View>
 
@@ -92,22 +96,29 @@ function ModalNuevaNoticia({
   visible:   boolean
   guardando: boolean
   onClose:   () => void
-  onCreate:  (titulo: string, cuerpo: string, etiquetas: string[]) => void
+  onCreate:  (titulo: string, cuerpo: string, etiquetas: string[], imagenesUris: string[]) => Promise<boolean>
 }) {
   const [titulo, setTitulo]   = useState('')
   const [cuerpo, setCuerpo]   = useState('')
   const [deporte, setDeporte] = useState<Deporte | null>(null)
+  const [imagenesUris, setImagenesUris] = useState<string[]>([])
 
-  const handleCrear = () => {
-    if (!titulo.trim()) { Alert.alert('Campo requerido', 'El título es obligatorio.'); return }
-    if (!cuerpo.trim()) { Alert.alert('Campo requerido', 'El contenido es obligatorio.'); return }
-    onCreate(titulo.trim(), cuerpo.trim(), deporte ? [deporte] : [])
-  }
-
-  const handleClose = () => {
+  const limpiar = () => {
     setTitulo('')
     setCuerpo('')
     setDeporte(null)
+    setImagenesUris([])
+  }
+
+  const handleCrear = async () => {
+    if (!titulo.trim()) { Alert.alert('Campo requerido', 'El título es obligatorio.'); return }
+    if (!cuerpo.trim()) { Alert.alert('Campo requerido', 'El contenido es obligatorio.'); return }
+    const ok = await onCreate(titulo.trim(), cuerpo.trim(), deporte ? [deporte] : [], imagenesUris)
+    if (ok) limpiar()
+  }
+
+  const handleClose = () => {
+    limpiar()
     onClose()
   }
 
@@ -182,13 +193,17 @@ function ModalNuevaNoticia({
             Opcional. Permite a los socios filtrar por deporte.
           </Text>
 
+          <View style={s.imagenesWrap}>
+            <SelectorImagenesNoticia uris={imagenesUris} onChange={setImagenesUris} />
+          </View>
+
           <Text style={s.draftNoteMt}>
             Se guardará como borrador. Podés publicarla luego.
           </Text>
 
           <TouchableOpacity
             style={[s.crearBtn, guardando && s.crearBtnDisabled]}
-            onPress={handleCrear}
+            onPress={() => { void handleCrear() }}
             disabled={guardando}
             activeOpacity={0.8}
             accessibilityRole="button"
@@ -216,9 +231,10 @@ export default function NoticiasSecretariaScreen() {
   const { noticias, loading, refrescando, error, guardando, crear, togglePublicar, eliminar, refetch } = useNoticias(false)
   const [modalVisible, setModalVisible] = useState(false)
 
-  const handleCrear = async (titulo: string, cuerpo: string, etiquetas: string[]) => {
-    const ok = await crear({ titulo, cuerpo, etiquetas })
+  const handleCrear = async (titulo: string, cuerpo: string, etiquetas: string[], imagenesUris: string[]) => {
+    const ok = await crear({ titulo, cuerpo, etiquetas, imagenesUris })
     if (ok) setModalVisible(false)
+    return ok
   }
 
   return (
@@ -373,6 +389,7 @@ const s = StyleSheet.create({
   },
   cerrarBtn: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', marginRight: -12 },
 
+  imagenesWrap:           { marginTop: 16 },
   deporteRow:             { flexDirection: 'row', gap: 8, marginTop: 8 },
   deporteChip:            { borderWidth: 1, borderRadius: 3, paddingHorizontal: 14, paddingVertical: 7, minHeight: 44, justifyContent: 'center' },
   deporteChipActivo:      { backgroundColor: colors.oro, borderColor: colors.oro },

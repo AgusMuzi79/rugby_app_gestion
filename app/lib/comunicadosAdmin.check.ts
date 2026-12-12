@@ -54,5 +54,9 @@ caso('con título o con contenido hay algo para perder', () => {
   assert.equal(comunicadoTieneContenido('Cena de fin de año', ''), true)
   assert.equal(comunicadoTieneContenido('', 'El sábado a las 21'), true)
 })
+caso('una imagen elegida también es algo para perder', () => {
+  assert.equal(comunicadoTieneContenido('', '', 1), true)
+  assert.equal(comunicadoTieneContenido('', '', 0), false)
+})
 
 console.log(`\n${casos} casos ok`)

@@ -5,7 +5,8 @@ import { useRefreshOnFocus } from './useRefreshOnFocus'
 import { useEstadoCarga } from './useEstadoCarga'
 import { useAuthStore } from '@/stores/authStore'
 import { confirmacionPublicar, mensajeResultadoAviso, type Audiencia } from '@/lib/avisoNoticia'
-import { pathsImagenesNoticia } from '@/lib/noticiaSubcomision'
+import { camposImagenesNoticia, MAX_IMAGENES_NOTICIA, pathsImagenesNoticia } from '@/lib/noticiaSubcomision'
+import { borrarImagenesNoticia, subirImagenesNoticia, urlImagenNoticia } from '@/lib/imagenesNoticia'
 import { estaDestacada, ordenarNoticiasFeed } from '@/lib/ordenNoticias'
 
 export interface Noticia {
@@ -13,7 +14,9 @@ export interface Noticia {
   titulo:      string
   cuerpo:      string
   imagen_path: string | null
-  // Public URLs of `imagenes` (or the legacy imagen_path), in order.
+  // Storage paths of the images (`imagenes`, or the legacy imagen_path), in order.
+  imagenes:    string[]
+  // Public URLs of those images, same order.
   imagenesUrls: string[]
   // First image (imagenesUrls[0]), kept for consumers that show only one.
   imagenUrl:   string | null
@@ -35,6 +38,8 @@ interface NuevosDatos {
   titulo:    string
   cuerpo:    string
   etiquetas: string[]
+  // Local URIs picked in the form (up to MAX_IMAGENES_NOTICIA), uploaded before the insert.
+  imagenesUris?: string[]
 }
 
 export function useNoticias(soloPublicadas: boolean) {
@@ -73,13 +78,14 @@ export function useNoticias(soloPublicadas: boolean) {
     const normalized: Noticia[] = (data ?? []).map((n: Record<string, unknown>) => {
       const imagenPath = n.imagen_path as string | null
       const destacadaHasta = (n.destacada_hasta as string | null | undefined) ?? null
-      const imagenesUrls = pathsImagenesNoticia({ imagenes: n.imagenes as string[] | null, imagen_path: imagenPath })
-        .map(path => supabase.storage.from('noticias-imagenes').getPublicUrl(path).data.publicUrl)
+      const imagenes = pathsImagenesNoticia({ imagenes: n.imagenes as string[] | null, imagen_path: imagenPath })
+      const imagenesUrls = imagenes.map(urlImagenNoticia)
       return {
         id:          n.id as string,
         titulo:      n.titulo as string,
         cuerpo:      n.cuerpo as string,
         imagen_path: imagenPath,
+        imagenes,
         imagenesUrls,
         imagenUrl:   imagenesUrls[0] ?? null,
         publicada:   n.publicada as boolean,
@@ -122,9 +128,23 @@ export function useNoticias(soloPublicadas: boolean) {
     return () => { void supabase.removeChannel(channel) }
   }, [fetch, soloPublicadas])
 
+  // Borrador de Secretaría, con imágenes opcionales: se suben primero (en
+  // orden, lib/imagenesNoticia.ts) y el insert ya lleva `imagenes` +
+  // `imagen_path` (la primera). Si el insert falla, se borran las subidas.
   const crear = useCallback(async (datos: NuevosDatos): Promise<boolean> => {
     if (!session?.user.id) return false
+    const imagenesUris = datos.imagenesUris ?? []
+    if (imagenesUris.length > MAX_IMAGENES_NOTICIA) {
+      Alert.alert('Error', `Podés agregar hasta ${MAX_IMAGENES_NOTICIA} imágenes.`)
+      return false
+    }
     setGuardando(true)
+    const subida = await subirImagenesNoticia(session.user.id, imagenesUris)
+    if (!subida.ok) {
+      setGuardando(false)
+      Alert.alert('Error', subida.mensaje)
+      return false
+    }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { error } = await (supabase as any).from('noticias').insert({
       titulo:    datos.titulo,
@@ -132,9 +152,14 @@ export function useNoticias(soloPublicadas: boolean) {
       etiquetas: datos.etiquetas,
       autor_id:  session.user.id,
       publicada: false,
+      ...camposImagenesNoticia(subida.paths),
     })
     setGuardando(false)
-    if (error) { Alert.alert('Error', error.message); return false }
+    if (error) {
+      await borrarImagenesNoticia(subida.paths)
+      Alert.alert('Error', error.message)
+      return false
+    }
     await fetch()
     return true
   }, [session, fetch])
@@ -178,14 +203,18 @@ export function useNoticias(soloPublicadas: boolean) {
   }, [noticias, cambiarPublicada, publicarConAviso])
 
   const eliminar = useCallback(async (noticiaId: string) => {
+    const imagenes = noticias.find(n => n.id === noticiaId)?.imagenes ?? []
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { error } = await (supabase as any)
+    const { data, error } = await (supabase as any)
       .from('noticias')
       .delete()
       .eq('id', noticiaId)
+      .select('id')
     if (error) { Alert.alert('Error', error.message); return }
+    // Orphan image cleanup only, and only when the row is really gone.
+    if ((data ?? []).length > 0) await borrarImagenesNoticia(imagenes)
     setNoticias(prev => prev.filter(n => n.id !== noticiaId))
-  }, [])
+  }, [noticias])
 
   return { noticias, loading, refrescando, error, guardando, crear, togglePublicar, eliminar, refetch: fetch, refreshing, refrescar }
 }

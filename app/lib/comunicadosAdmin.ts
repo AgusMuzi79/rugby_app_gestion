@@ -13,9 +13,10 @@ export function normalizarAudiencia(valor: unknown): AudienciaMostrada {
 }
 
 // Closing the "nuevo comunicado" modal (X or system Back) asks before
-// discarding only when something was typed; whitespace alone doesn't count.
-export function comunicadoTieneContenido(titulo: string, cuerpo: string): boolean {
-  return titulo.trim().length > 0 || cuerpo.trim().length > 0
+// discarding only when something was typed or an image was picked;
+// whitespace alone doesn't count.
+export function comunicadoTieneContenido(titulo: string, cuerpo: string, imagenes = 0): boolean {
+  return titulo.trim().length > 0 || cuerpo.trim().length > 0 || imagenes > 0
 }
 
 export type ResultadoBorrado = 'ok' | 'sin_filas' | 'error'

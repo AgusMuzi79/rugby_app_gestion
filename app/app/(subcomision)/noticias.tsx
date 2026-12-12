@@ -17,12 +17,12 @@ import {
 } from 'react-native'
 import { Feather } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import * as ImagePicker from 'expo-image-picker'
 import { useNoticiasSubcomision, type NoticiaSubco } from '@/hooks/useNoticiasSubcomision'
-import { DIAS_DESTACADA, MAX_IMAGENES_NOTICIA } from '@/lib/noticiaSubcomision'
+import { DIAS_DESTACADA } from '@/lib/noticiaSubcomision'
 import { estaDestacada } from '@/lib/ordenNoticias'
 import { fonts } from '@/constants/theme'
 import { AccionesHeader } from '@/components/shared/Header'
+import { SelectorImagenesNoticia } from '@/components/shared/SelectorImagenesNoticia'
 import { useTheme } from '@/contexts/ThemeContext'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -98,32 +98,6 @@ function ModalNuevaNoticia({ visible, deporte, onClose, onPublicar, publicando }
   const [destacar, setDestacar]         = useState(false)
 
   const puedePublicar = !!titulo.trim() && !publicando
-  const restantes     = MAX_IMAGENES_NOTICIA - imagenesUris.length
-
-  // Multiple selection does not support cropping (allowsEditing), so the
-  // images go as picked, compressed.
-  const elegirImagenes = async () => {
-    if (restantes <= 0) return
-    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync()
-    if (status !== 'granted') {
-      Alert.alert('Permiso requerido', 'Necesitás permitir acceso a la galería.')
-      return
-    }
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: 'images',
-      allowsMultipleSelection: true,
-      selectionLimit: restantes,
-      orderedSelection: true,
-      quality: 0.8,
-    })
-    if (result.canceled || result.assets.length === 0) return
-    // selectionLimit is not enforced on every platform: cap it here too.
-    setImagenesUris(prev => [...prev, ...result.assets.map(a => a.uri)].slice(0, MAX_IMAGENES_NOTICIA))
-  }
-
-  const quitarImagen = (indice: number) => {
-    setImagenesUris(prev => prev.filter((_, i) => i !== indice))
-  }
 
   const limpiar = () => { setTitulo(''); setDescripcion(''); setImagenesUris([]); setNotificar(false); setDestacar(false) }
 
@@ -178,39 +152,7 @@ function ModalNuevaNoticia({ visible, deporte, onClose, onPublicar, publicando }
             numberOfLines={5}
           />
 
-          <Text style={[s.inputLabel, { color: tc.oro }]}>
-            IMÁGENES (OPCIONAL, HASTA {MAX_IMAGENES_NOTICIA})
-          </Text>
-          {imagenesUris.length > 0 && (
-            <View style={s.previews}>
-              {imagenesUris.map((uri, i) => (
-                <View key={`${uri}-${i}`} style={s.previewItem}>
-                  <Image source={{ uri }} style={[s.preview, { backgroundColor: tc.grisClaro }]} />
-                  <TouchableOpacity
-                    onPress={() => quitarImagen(i)}
-                    activeOpacity={0.7}
-                    style={s.previewQuitar}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Quitar imagen ${i + 1}`}
-                  >
-                    <Text style={[s.previewQuitarTexto, { color: tc.rojoTexto }]}>QUITAR</Text>
-                  </TouchableOpacity>
-                </View>
-              ))}
-            </View>
-          )}
-          {restantes > 0 && (
-            <TouchableOpacity
-              onPress={elegirImagenes}
-              activeOpacity={0.8}
-              style={[s.botonImagen, { borderColor: tc.grisClaro }]}
-              accessibilityRole="button"
-            >
-              <Text style={[s.botonImagenTexto, { color: tc.oro }]}>
-                {imagenesUris.length === 0 ? '+ AGREGAR IMÁGENES' : `+ AGREGAR MÁS (QUEDAN ${restantes})`}
-              </Text>
-            </TouchableOpacity>
-          )}
+          <SelectorImagenesNoticia uris={imagenesUris} onChange={setImagenesUris} />
 
           <Pressable
             onPress={() => setNotificar(v => !v)}
@@ -392,13 +334,6 @@ const s = StyleSheet.create({
   notificarFila:  { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44, paddingVertical: 4, marginBottom: 20 },
   notificarTexto: { fontFamily: fonts.cuerpo, fontSize: 16 },
   notificarAyuda: { fontFamily: fonts.cuerpo, fontSize: 13, marginTop: 2 },
-  botonImagen:      { borderWidth: 1.5, borderStyle: 'dashed', borderRadius: 6, paddingVertical: 18, alignItems: 'center', marginBottom: 20 },
-  botonImagenTexto: { fontFamily: fonts.label, fontSize: 13, letterSpacing: 1.5, fontWeight: '600' },
-  previews:         { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 12 },
-  previewItem:      { width: '30%' },
-  preview:          { width: '100%', aspectRatio: 1, borderRadius: 6 },
-  previewQuitar:    { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
-  previewQuitarTexto: { fontFamily: fonts.label, fontSize: 12, letterSpacing: 1.5, fontWeight: '600' },
   botonPublicar:      { paddingVertical: 16, borderRadius: 4, alignItems: 'center' },
   botonOff:           { opacity: 0.5 },
   botonPublicarTexto: { fontFamily: fonts.label, fontSize: 14, letterSpacing: 2.5, fontWeight: '700' },

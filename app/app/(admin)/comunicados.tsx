@@ -17,6 +17,7 @@ import {
 import { colors, fonts } from '@/constants/theme'
 import { comunicadoTieneContenido } from '@/lib/comunicadosAdmin'
 import { confirmarDescarte } from '@/components/shared/confirmarDescarte'
+import { SelectorImagenesNoticia } from '@/components/shared/SelectorImagenesNoticia'
 
 // ─── Constantes ──────────────────────────────────────────────────────────────
 
@@ -74,7 +75,12 @@ function FilaComunicado({
         </View>
         <Text style={s.rowTitulo} numberOfLines={2}>{comunicado.titulo}</Text>
         <Text style={s.rowCuerpo} numberOfLines={2}>{comunicado.cuerpo}</Text>
-        <Text style={s.rowMeta}>{fechaCorta(comunicado.created_at)}</Text>
+        <Text style={s.rowMeta}>
+          {fechaCorta(comunicado.created_at)}
+          {comunicado.imagenes.length > 0
+            ? ` · ${comunicado.imagenes.length} ${comunicado.imagenes.length === 1 ? 'IMAGEN' : 'IMÁGENES'}`
+            : ''}
+        </Text>
       </View>
       <TouchableOpacity
         style={s.actionBtn}
@@ -100,16 +106,18 @@ function ModalNuevoComunicado({
   visible:    boolean
   publicando: boolean
   onClose:    () => void
-  onPublicar: (titulo: string, cuerpo: string, audiencia: AudienciaComunicado) => Promise<boolean>
+  onPublicar: (titulo: string, cuerpo: string, audiencia: AudienciaComunicado, imagenesUris: string[]) => Promise<boolean>
 }) {
   const [titulo, setTitulo]       = useState('')
   const [cuerpo, setCuerpo]       = useState('')
   const [audiencia, setAudiencia] = useState<AudienciaComunicado>('cuerpo_tecnico')
+  const [imagenesUris, setImagenesUris] = useState<string[]>([])
 
   const limpiar = () => {
     setTitulo('')
     setCuerpo('')
     setAudiencia('cuerpo_tecnico')
+    setImagenesUris([])
   }
 
   const insets = useSafeAreaInsets()
@@ -121,7 +129,7 @@ function ModalNuevoComunicado({
 
   // X o Back del sistema: si hay algo escrito, preguntar antes de perderlo.
   const pedirCerrar = () => {
-    if (!comunicadoTieneContenido(titulo, cuerpo)) { cerrar(); return }
+    if (!comunicadoTieneContenido(titulo, cuerpo, imagenesUris.length)) { cerrar(); return }
     confirmarDescarte({
       titulo:      '¿Descartar el comunicado?',
       textoSeguir: 'Seguir escribiendo',
@@ -139,7 +147,7 @@ function ModalNuevoComunicado({
       {
         text: 'Publicar',
         onPress: async () => {
-          const ok = await onPublicar(titulo, cuerpo, audiencia)
+          const ok = await onPublicar(titulo, cuerpo, audiencia, imagenesUris)
           if (ok) cerrar()
         },
       },
@@ -210,6 +218,10 @@ function ModalNuevoComunicado({
             numberOfLines={6}
             textAlignVertical="top"
           />
+
+          <View style={s.imagenesWrap}>
+            <SelectorImagenesNoticia uris={imagenesUris} onChange={setImagenesUris} />
+          </View>
 
           <TouchableOpacity
             style={[s.publicarBtn, publicando && s.publicarBtnDisabled]}
@@ -413,6 +425,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 12, paddingVertical: 10,
     minHeight: 120, marginTop: 6,
   },
+  imagenesWrap: { marginTop: 16 },
   publicarBtn: {
     backgroundColor: colors.oro, paddingVertical: 16,
     alignItems: 'center', borderRadius: 4, marginTop: 20,

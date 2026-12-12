@@ -6,6 +6,9 @@ import Modal from '@/components/Modal'
 import { mensajeErrorCarga } from '@/lib/errorCarga'
 import ErrorCarga from '@/components/ErrorCarga'
 import { confirmacionPublicar, mensajeResultadoAviso } from '@/lib/avisoNoticia'
+import SelectorImagenesNoticia, { liberarImagenes, type ImagenElegida } from '@/components/SelectorImagenesNoticia'
+import { borrarImagenesNoticia, subirImagenesNoticia } from '@/lib/imagenesNoticia'
+import { camposImagenesNoticia, pathsImagenesNoticia } from '@/lib/noticiaSubcomision'
 
 interface Noticia {
   id: string
@@ -18,6 +21,8 @@ interface Noticia {
   audiencia: 'todos' | 'cuerpo_tecnico'
   // Cuándo salió el aviso push (null = nunca): se avisa una sola vez.
   notificadaAt: string | null
+  // Paths de las imágenes en 'noticias-imagenes' (`imagenes`, o el imagen_path viejo).
+  imagenes: string[]
 }
 
 type Filtro = 'todas' | 'rugby' | 'hockey' | 'tenis'
@@ -54,6 +59,7 @@ export default function NoticiasPage() {
   const [titulo, setTitulo]     = useState('')
   const [cuerpo, setCuerpo]     = useState('')
   const [deporte, setDeporte]   = useState<string | null>(null)
+  const [imagenes, setImagenes] = useState<ImagenElegida[]>([])
   const [guardando, setGuardando] = useState(false)
   const [formError, setFormError] = useState('')
 
@@ -61,7 +67,7 @@ export default function NoticiasPage() {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data, error } = await (supabase as any)
       .from('noticias')
-      .select('id, titulo, cuerpo, publicada, etiquetas, audiencia, notificada_at, created_at, profiles!noticias_autor_id_fkey(nombre)')
+      .select('id, titulo, cuerpo, publicada, etiquetas, audiencia, notificada_at, created_at, imagen_path, imagenes, profiles!noticias_autor_id_fkey(nombre)')
       .order('created_at', { ascending: false })
     if (error) {
       setErrorCarga(mensajeErrorCarga('las noticias', error))
@@ -79,6 +85,7 @@ export default function NoticiasPage() {
       notificadaAt: (n.notificada_at as string | null) ?? null,
       created_at: n.created_at as string,
       autor:      (n.profiles as { nombre: string } | null)?.nombre ?? '—',
+      imagenes:   pathsImagenesNoticia({ imagenes: n.imagenes as string[] | null, imagen_path: n.imagen_path as string | null }),
     }))
     setErrorCarga(null)
     setNoticias(normalized)
@@ -122,12 +129,14 @@ export default function NoticiasPage() {
     }
   }
 
-  const handleEliminar = async (id: string) => {
+  const handleEliminar = async (noticia: Noticia) => {
     if (!confirm('¿Eliminar esta noticia?')) return
     setAviso('')
-    const { error } = await supabase.from('noticias').delete().eq('id', id)
+    const { data, error } = await supabase.from('noticias').delete().eq('id', noticia.id).select('id')
     if (error) { setAviso(`No se pudo eliminar la noticia: ${error.message}`); return }
-    setNoticias(ns => ns.filter(n => n.id !== id))
+    // Orphan image cleanup only, and only when the row is really gone.
+    if ((data ?? []).length > 0) await borrarImagenesNoticia(noticia.imagenes)
+    setNoticias(ns => ns.filter(n => n.id !== noticia.id))
   }
 
   const handleCrear = async () => {
@@ -138,6 +147,11 @@ export default function NoticiasPage() {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) { setFormError('Sesión expirada.'); setGuardando(false); return }
 
+    // Imágenes opcionales: se suben primero, en orden (lib/imagenesNoticia.ts);
+    // si el insert falla, se borran.
+    const subida = await subirImagenesNoticia(user.id, imagenes.map(img => img.file))
+    if (!subida.ok) { setFormError(subida.mensaje); setGuardando(false); return }
+
     const { error } = await supabase.from('noticias').insert({
       titulo:    titulo.trim(),
       cuerpo:    cuerpo.trim(),
@@ -145,18 +159,25 @@ export default function NoticiasPage() {
       autor_id:  user.id,
       publicada: false,
       audiencia: 'todos',
+      ...camposImagenesNoticia(subida.paths),
     })
 
-    if (error) { setFormError(error.message); setGuardando(false); return }
+    if (error) {
+      await borrarImagenesNoticia(subida.paths)
+      setFormError(error.message)
+      setGuardando(false)
+      return
+    }
     await fetchNoticias()
     setGuardando(false)
-    setShowModal(false)
-    setTitulo(''); setCuerpo(''); setDeporte(null)
+    closeModal()
   }
 
   const closeModal = () => {
     setShowModal(false)
     setTitulo(''); setCuerpo(''); setDeporte(null); setFormError('')
+    liberarImagenes(imagenes)
+    setImagenes([])
   }
 
   return (
@@ -225,6 +246,7 @@ export default function NoticiasPage() {
                 <p className="font-lora text-sm text-tinta leading-snug mb-1 truncate">{n.titulo}</p>
                 <p className="font-lora text-xs text-texto-2">
                   {n.autor} · {tiempoRelativo(n.created_at)}
+                  {n.imagenes.length > 0 ? ` · ${n.imagenes.length} ${n.imagenes.length === 1 ? 'imagen' : 'imágenes'}` : ''}
                 </p>
               </div>
               <div className="flex gap-2 shrink-0 pt-1">
@@ -235,7 +257,7 @@ export default function NoticiasPage() {
                   {n.publicada ? 'DESPUBLICAR' : 'PUBLICAR'}
                 </button>
                 <button
-                  onClick={() => handleEliminar(n.id)}
+                  onClick={() => handleEliminar(n)}
                   className="font-lora text-xs tracking-widest px-3 py-1.5 border border-gris-claro text-rojo-texto hover:border-rojo hover:text-rojo-texto transition-colors"
                 >
                   ELIMINAR
@@ -315,6 +337,8 @@ export default function NoticiasPage() {
                 ))}
               </div>
             </div>
+
+            <SelectorImagenesNoticia imagenes={imagenes} onChange={setImagenes} onError={setFormError} />
           </div>
 
           {formError && <p className="font-lora text-rojo-texto text-sm mt-4">{formError}</p>}
