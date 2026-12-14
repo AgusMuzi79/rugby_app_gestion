@@ -34,12 +34,17 @@ Agus (2026-12-12): "agregar para subir fotos desde la publicación de noticias e
 - [x] T4 — Secretaría app (`(secretaria)/noticias.tsx`, `useNoticias.crear`) and web (`secretaria/noticias`): picker in the draft form, upload before the insert, `imagenes` + `imagen_path` in the insert, cleanup if the insert fails, image cleanup on delete only when the row was really deleted, "· N imágenes" in the list. The app form now also clears itself after saving.
 - [x] T5 — Admin comunicados app (`(admin)/comunicados.tsx`, `useComunicadosAdmin`): picker, upload, insert, cleanup on failure and on delete, "· N IMÁGENES" in the list.
 
+- [x] T6 — PR #117 review fixes (2026-12-14, inline: 3 small edits, already understood):
+  - Admin comunicados: the picker shows only for audiencia `todos`; switching to cuerpo técnico drops the chosen photos. Staff have no screen that renders noticia images, so photos there were invisible.
+  - Secretaría app (`handleClose`) and admin comunicados (`pedirCerrar`): closing is blocked while saving. Before, closing during a multi-photo upload still created the draft/comunicado.
+  - Secretaría web: `closeModal` is blocked while saving and CANCELAR is disabled; the success path uses `cerrarYLimpiar`. Before, closing during the upload and reopening let the finished save wipe the new form.
+
 ## Checks
 
 - `cd app && npm run test:noticias` and `npx tsx lib/comunicadosAdmin.check.ts`; `cd web && npx tsx lib/noticiaSubcomision.check.ts`: green (see T1).
 - Syntax of every changed file checked with esbuild.
-- **Pending:** `cd app && npx tsc --noEmit` and `cd web && npx tsc --noEmit` (this branch was written without `node_modules`). Run before merging.
-- Phone and browser check pending (Agus): Secretaría saves a draft with 0, 1 and 6 photos and publishes it (the socio sees them and can open them full screen); admin publishes a comunicado with photos to socios and to cuerpo técnico; Subcomisión still publishes with photos as before; deleting a noticia with photos removes the files from the bucket.
+- `cd app && npx tsc --noEmit`: exit 0 (2026-12-14, before and after T6). `cd web`: the Vercel preview build of the club project passed.
+- Phone and browser check pending (Agus): Secretaría saves a draft with 0, 1 and 6 photos and publishes it (the socio sees them and can open them full screen); closing the form during the upload does nothing; admin publishes a comunicado with photos to socios, and the picker is hidden for cuerpo técnico; Subcomisión still publishes with photos as before; deleting a noticia with photos removes the files from the bucket.
 
 ## Delivery
 

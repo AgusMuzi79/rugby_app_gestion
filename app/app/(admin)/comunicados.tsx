@@ -127,8 +127,18 @@ function ModalNuevoComunicado({
     onClose()
   }
 
+  // Photos are only shown in the socio feed: staff have no screen that renders
+  // them, so a cuerpo técnico comunicado never carries photos.
+  const aceptaImagenes = audiencia === 'todos'
+  const elegirAudiencia = (valor: AudienciaComunicado) => {
+    setAudiencia(valor)
+    if (valor !== 'todos') setImagenesUris([])
+  }
+
   // X o Back del sistema: si hay algo escrito, preguntar antes de perderlo.
+  // While publishing, closing is blocked: the upload and insert would finish anyway.
   const pedirCerrar = () => {
+    if (publicando) return
     if (!comunicadoTieneContenido(titulo, cuerpo, imagenesUris.length)) { cerrar(); return }
     confirmarDescarte({
       titulo:      '¿Descartar el comunicado?',
@@ -147,7 +157,7 @@ function ModalNuevoComunicado({
       {
         text: 'Publicar',
         onPress: async () => {
-          const ok = await onPublicar(titulo, cuerpo, audiencia, imagenesUris)
+          const ok = await onPublicar(titulo, cuerpo, audiencia, aceptaImagenes ? imagenesUris : [])
           if (ok) cerrar()
         },
       },
@@ -186,7 +196,7 @@ function ModalNuevoComunicado({
                 <TouchableOpacity
                   key={a.value}
                   style={[s.chip, activo ? s.chipActivo : s.chipInactivo]}
-                  onPress={() => setAudiencia(a.value)}
+                  onPress={() => elegirAudiencia(a.value)}
                   activeOpacity={0.75}
                 >
                   <Text style={[s.chipText, activo ? s.chipTextActivo : s.chipTextInactivo]}>
@@ -219,9 +229,11 @@ function ModalNuevoComunicado({
             textAlignVertical="top"
           />
 
-          <View style={s.imagenesWrap}>
-            <SelectorImagenesNoticia uris={imagenesUris} onChange={setImagenesUris} />
-          </View>
+          {aceptaImagenes && (
+            <View style={s.imagenesWrap}>
+              <SelectorImagenesNoticia uris={imagenesUris} onChange={setImagenesUris} />
+            </View>
+          )}
 
           <TouchableOpacity
             style={[s.publicarBtn, publicando && s.publicarBtnDisabled]}

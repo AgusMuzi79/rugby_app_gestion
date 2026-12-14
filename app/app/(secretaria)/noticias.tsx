@@ -117,7 +117,10 @@ function ModalNuevaNoticia({
     if (ok) limpiar()
   }
 
+  // Blocked while saving: the upload and insert would finish anyway and leave
+  // a draft the user thought was cancelled.
   const handleClose = () => {
+    if (guardando) return
     limpiar()
     onClose()
   }

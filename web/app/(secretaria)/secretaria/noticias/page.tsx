@@ -170,14 +170,21 @@ export default function NoticiasPage() {
     }
     await fetchNoticias()
     setGuardando(false)
-    closeModal()
+    cerrarYLimpiar()
   }
 
-  const closeModal = () => {
+  const cerrarYLimpiar = () => {
     setShowModal(false)
     setTitulo(''); setCuerpo(''); setDeporte(null); setFormError('')
     liberarImagenes(imagenes)
     setImagenes([])
+  }
+
+  // Blocked while saving: the upload and insert would finish anyway, and the
+  // success path closes and clears the form itself.
+  const closeModal = () => {
+    if (guardando) return
+    cerrarYLimpiar()
   }
 
   return (
@@ -355,7 +362,8 @@ export default function NoticiasPage() {
             </button>
             <button
               onClick={closeModal}
-              className="font-lora text-xs tracking-widest px-5 py-3 border border-gris-claro text-tinta/60 hover:text-tinta transition-colors"
+              disabled={guardando}
+              className="font-lora text-xs tracking-widest px-5 py-3 border border-gris-claro text-tinta/60 hover:text-tinta transition-colors disabled:opacity-40"
             >
               CANCELAR
             </button>
