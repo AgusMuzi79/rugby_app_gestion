@@ -54,6 +54,8 @@ Agus (2026-12-10): "que los lectores muestren todo, no solo lo de pileta, el est
 
 - 2026-12-10 (parent): second native review over the whole branch (lineage `review-bcce3a025dc189c1`) **approved** and acknowledged. Follow-ups, not done: (1) if the services query fails, show no SERVICIOS row instead of "Sin servicios" (return `null`/omit the field); (2) a behavioral test of `decidirIngreso`, including that the used-code denial never carries the card.
 
+- 2026-12-11: PR #114 merged (`dccba69`); `socios-qr` v24 deployed 2026-12-10; OTA `5afa012c` (1.0.9, android + ios) published by Agus from `main`, verified with `eas update:list`. Pending: phone test at the pool.
+
 ## Verification evidence
 
 - `npx --yes tsx@4.20.6 supabase/functions/socios-qr/ficha.check.ts`: RED against a stub (`AssertionError` expected `['Gimnasio','Pileta']`, got `[]`), then GREEN 7 casos ok.
