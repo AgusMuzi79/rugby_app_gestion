@@ -345,7 +345,7 @@ export default function NoticiasPage() {
               </div>
             </div>
 
-            <SelectorImagenesNoticia imagenes={imagenes} onChange={setImagenes} onError={setFormError} />
+            <SelectorImagenesNoticia imagenes={imagenes} onChange={setImagenes} onError={setFormError} deshabilitado={guardando} />
           </div>
 
           {formError && <p className="font-lora text-rojo-texto text-sm mt-4">{formError}</p>}

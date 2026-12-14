@@ -231,7 +231,7 @@ function ModalNuevoComunicado({
 
           {aceptaImagenes && (
             <View style={s.imagenesWrap}>
-              <SelectorImagenesNoticia uris={imagenesUris} onChange={setImagenesUris} />
+              <SelectorImagenesNoticia uris={imagenesUris} onChange={setImagenesUris} deshabilitado={publicando} />
             </View>
           )}
 

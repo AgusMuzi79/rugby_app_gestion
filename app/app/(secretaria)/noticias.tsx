@@ -197,7 +197,7 @@ function ModalNuevaNoticia({
           </Text>
 
           <View style={s.imagenesWrap}>
-            <SelectorImagenesNoticia uris={imagenesUris} onChange={setImagenesUris} />
+            <SelectorImagenesNoticia uris={imagenesUris} onChange={setImagenesUris} deshabilitado={guardando} />
           </View>
 
           <Text style={s.draftNoteMt}>

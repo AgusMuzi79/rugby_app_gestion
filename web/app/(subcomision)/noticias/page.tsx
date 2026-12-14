@@ -358,7 +358,7 @@ export default function SubcomisionNoticiasPage() {
               />
             </div>
 
-            <SelectorImagenesNoticia imagenes={imagenes} onChange={setImagenes} onError={setFormError} />
+            <SelectorImagenesNoticia imagenes={imagenes} onChange={setImagenes} onError={setFormError} deshabilitado={publicando} />
           </div>
 
           <label htmlFor="noticia-notificar" className="flex items-start gap-3 mt-5 cursor-pointer">

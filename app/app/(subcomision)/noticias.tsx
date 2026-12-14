@@ -152,7 +152,7 @@ function ModalNuevaNoticia({ visible, deporte, onClose, onPublicar, publicando }
             numberOfLines={5}
           />
 
-          <SelectorImagenesNoticia uris={imagenesUris} onChange={setImagenesUris} />
+          <SelectorImagenesNoticia uris={imagenesUris} onChange={setImagenesUris} deshabilitado={publicando} />
 
           <Pressable
             onPress={() => setNotificar(v => !v)}

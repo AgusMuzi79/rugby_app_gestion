@@ -39,6 +39,11 @@ Agus (2026-12-12): "agregar para subir fotos desde la publicación de noticias e
   - Secretaría app (`handleClose`) and admin comunicados (`pedirCerrar`): closing is blocked while saving. Before, closing during a multi-photo upload still created the draft/comunicado.
   - Secretaría web: `closeModal` is blocked while saving and CANCELAR is disabled; the success path uses `cerrarYLimpiar`. Before, closing during the upload and reopening let the finished save wipe the new form.
 
+- [x] T7 — Follow-ups from the branch review (2026-12-14, after PR #117 merged; branch `fix/noticias-fotos-followups`, inline: one-line edits):
+  - Admin comunicados (`useComunicadosAdmin.publicar`): `subidas` is cleared right after a successful insert, so a later failure (e.g. reloading the list offline) no longer deletes the photos of a comunicado that is already published.
+  - `SelectorImagenesNoticia` (app and web) takes `deshabilitado`; while saving it hides AGREGAR and QUITAR in every form (Subcomisión, Secretaría, admin). Before, photos added during the upload were never uploaded and were dropped silently.
+  - Not done (advisory): an executable check for the shared upload/rollback with a stubbed storage client.
+
 ## Checks
 
 - `cd app && npm run test:noticias` and `npx tsx lib/comunicadosAdmin.check.ts`; `cd web && npx tsx lib/noticiaSubcomision.check.ts`: green (see T1).

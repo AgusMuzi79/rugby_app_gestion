@@ -22,11 +22,15 @@ export default function SelectorImagenesNoticia({
   imagenes,
   onChange,
   onError,
+  deshabilitado = false,
 }: {
   imagenes: ImagenElegida[]
   onChange: (imagenes: ImagenElegida[]) => void
   // Message about files that were left out ('' when every picked file fit).
   onError:  (mensaje: string) => void
+  // While saving: hides AGREGAR and QUITAR. The upload already took a snapshot
+  // of the list, so changes made now would be lost.
+  deshabilitado?: boolean
 }) {
   const restantes = MAX_IMAGENES_NOTICIA - imagenes.length
 
@@ -69,19 +73,19 @@ export default function SelectorImagenesNoticia({
             <li key={img.preview}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={img.preview} alt={`Imagen ${i + 1}`} className="w-full aspect-square object-cover" />
-              <button
+              {!deshabilitado && <button
                 type="button"
                 onClick={() => quitarImagen(i)}
                 aria-label={`Quitar imagen ${i + 1}`}
                 className="font-lora text-xs tracking-widest text-rojo-texto hover:text-rojo-texto mt-1"
               >
                 QUITAR
-              </button>
+              </button>}
             </li>
           ))}
         </ul>
       )}
-      {restantes > 0 && (
+      {restantes > 0 && !deshabilitado && (
         // sr-only en vez de hidden: el input sigue alcanzable con Tab, y
         // el foco se ve en la etiqueta que hace de botón.
         <label className="flex items-center justify-center border border-dashed border-gris-claro py-6 cursor-pointer hover:border-tinta/40 transition-colors focus-within:outline-2 focus-within:outline-oro focus-within:outline-offset-2">
