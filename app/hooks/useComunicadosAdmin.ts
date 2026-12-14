@@ -118,6 +118,8 @@ export function useComunicadosAdmin() {
         Alert.alert('Error', error?.message ?? 'No se pudo publicar el comunicado.')
         return false
       }
+      // The row now points at these files: a later failure must not delete them.
+      subidas = []
 
       // Fire & forget: a push failure does not undo the publication.
       void supabase.functions.invoke('notifications', {

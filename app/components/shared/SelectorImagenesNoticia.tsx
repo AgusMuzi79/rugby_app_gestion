@@ -9,12 +9,16 @@ import { useTheme } from '@/contexts/ThemeContext'
 // images with preview and QUITAR. Multiple selection does not support
 // cropping (allowsEditing), so the images go as picked, compressed. The
 // parent keeps the local URIs and uploads them with lib/imagenesNoticia.ts.
+// `deshabilitado` (while saving) hides AGREGAR and QUITAR: the upload already
+// took a snapshot of the list, so changes made now would be lost.
 export function SelectorImagenesNoticia({
   uris,
   onChange,
+  deshabilitado = false,
 }: {
   uris:     string[]
   onChange: (uris: string[]) => void
+  deshabilitado?: boolean
 }) {
   const { colors: tc } = useTheme()
   const restantes = MAX_IMAGENES_NOTICIA - uris.length
@@ -52,7 +56,7 @@ export function SelectorImagenesNoticia({
           {uris.map((uri, i) => (
             <View key={`${uri}-${i}`} style={s.previewItem}>
               <Image source={{ uri }} style={[s.preview, { backgroundColor: tc.grisClaro }]} />
-              <TouchableOpacity
+              {!deshabilitado && <TouchableOpacity
                 onPress={() => quitarImagen(i)}
                 activeOpacity={0.7}
                 style={s.previewQuitar}
@@ -60,12 +64,12 @@ export function SelectorImagenesNoticia({
                 accessibilityLabel={`Quitar imagen ${i + 1}`}
               >
                 <Text style={[s.previewQuitarTexto, { color: tc.rojoTexto }]}>QUITAR</Text>
-              </TouchableOpacity>
+              </TouchableOpacity>}
             </View>
           ))}
         </View>
       )}
-      {restantes > 0 && (
+      {restantes > 0 && !deshabilitado && (
         <TouchableOpacity
           onPress={() => { void elegirImagenes() }}
           activeOpacity={0.8}
