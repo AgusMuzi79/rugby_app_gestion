@@ -72,6 +72,18 @@ export function pathsImagenesNoticia(fila: { imagenes?: string[] | null; imagen_
   return fila.imagen_path ? [fila.imagen_path] : []
 }
 
+// Adds newly picked images after the current ones, keeping at most
+// MAX_IMAGENES_NOTICIA; `descartadas` counts the picked ones left out.
+export function agregarImagenes<T>(actuales: T[], nuevas: T[]): { lista: T[]; descartadas: number } {
+  const lugar = Math.max(MAX_IMAGENES_NOTICIA - actuales.length, 0)
+  return { lista: [...actuales, ...nuevas.slice(0, lugar)], descartadas: Math.max(nuevas.length - lugar, 0) }
+}
+
+// Message when uploading image `indice` (0-based) of `total` fails.
+export function mensajeFalloSubida(indice: number, total: number): string {
+  return total > 1 ? `No se pudo subir la imagen ${indice + 1} de ${total}.` : 'No se pudo subir la imagen.'
+}
+
 function esDeporte(value: string | null | undefined): value is DeporteNoticia {
   return (DEPORTES_NOTICIA as readonly string[]).includes(value ?? '')
 }

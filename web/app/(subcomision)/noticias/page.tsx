@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import Modal from '@/components/Modal'
-import { errorTamano, prepararImagen } from '@/lib/imagenSubida'
+import SelectorImagenesNoticia, { liberarImagenes, type ImagenElegida } from '@/components/SelectorImagenesNoticia'
+import { borrarImagenesNoticia, subirImagenesNoticia, urlImagenNoticia } from '@/lib/imagenesNoticia'
 import {
   buildNoticiaSubcomision,
   camposImagenesNoticia,
@@ -20,11 +21,6 @@ import {
 // default) sets destacada_hasta so the item goes first in the member feed of
 // the app for DIAS_DESTACADA days. Payload rules live in
 // lib/noticiaSubcomision.ts.
-
-interface ImagenElegida {
-  file:    File
-  preview: string // object URL, revoked when removed
-}
 
 interface Noticia {
   id:          string
@@ -44,7 +40,6 @@ interface Noticia {
   destacada:   boolean
 }
 
-const BUCKET = 'noticias-imagenes'
 const LIMITE = 100
 
 function fechaCorta(iso: string) {
@@ -67,7 +62,6 @@ export default function SubcomisionNoticiasPage() {
   const [publicando, setPublicando]   = useState(false)
   const [formError, setFormError]     = useState('')
   const [aviso, setAviso]             = useState('')
-  const fileInputRef = useRef<HTMLInputElement>(null)
   // Por defecto sólo las noticias propias; "VER TODAS" muestra las del club
   // (Secretaría, Buffet, otras disciplinas) sin poder borrarlas.
   const [uid, setUid]             = useState<string | null>(null)
@@ -108,7 +102,7 @@ export default function SubcomisionNoticiasPage() {
         created_at:   n.created_at as string,
         imagen_path:  imagenPath,
         imagenes:     paths,
-        imagenesUrls: paths.map(path => supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl),
+        imagenesUrls: paths.map(urlImagenNoticia),
         autor_id:     n.autor_id as string,
         autor:        (n.profiles as { nombre?: string } | null)?.nombre ?? '—',
         publicada:    n.publicada !== false,
@@ -146,44 +140,9 @@ export default function SubcomisionNoticiasPage() {
 
   const publicadas = noticias.filter(n => n.publicada).length
 
-  const restantes = MAX_IMAGENES_NOTICIA - imagenes.length
-
-  const handleElegirImagenes = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const elegidos = Array.from(e.target.files ?? [])
-    // Reset so the same file can be picked again after removing it.
-    e.target.value = ''
-    if (elegidos.length === 0) return
-    // Más de 10 MB no se acepta; lo demás se achica antes de subir (lib/imagenSubida.ts).
-    const validos = elegidos.filter(f => !errorTamano(f.size))
-    const aceptados = validos.slice(0, Math.max(restantes, 0))
-    const errores: string[] = []
-    if (validos.length < elegidos.length) {
-      errores.push(elegidos.length === 1
-        ? (errorTamano(elegidos[0].size) ?? '')
-        : 'Algunas imágenes pesan más de 10 MB y no se agregaron.')
-    }
-    if (aceptados.length < validos.length) {
-      errores.push(`Podés agregar hasta ${MAX_IMAGENES_NOTICIA} imágenes; las demás no se agregaron.`)
-    }
-    setFormError(errores.join(' '))
-    if (aceptados.length === 0) return
-    setImagenes(prev => [...prev, ...aceptados.map(file => ({ file, preview: URL.createObjectURL(file) }))])
-  }
-
-  const quitarImagen = (indice: number) => {
-    setImagenes(prev => {
-      const quitada = prev[indice]
-      if (quitada) URL.revokeObjectURL(quitada.preview)
-      return prev.filter((_, i) => i !== indice)
-    })
-  }
-
   const quitarTodas = () => {
-    setImagenes(prev => {
-      prev.forEach(img => URL.revokeObjectURL(img.preview))
-      return []
-    })
-    if (fileInputRef.current) fileInputRef.current.value = ''
+    liberarImagenes(imagenes)
+    setImagenes([])
   }
 
   const handleEliminar = async (noticia: Noticia) => {
@@ -196,11 +155,8 @@ export default function SubcomisionNoticiasPage() {
       await fetchNoticias(uid, verTodas)
       return
     }
-    if (noticia.imagenes.length > 0) {
-      // Orphan image cleanup only — the noticia is already gone.
-      const { error: rmErr } = await supabase.storage.from(BUCKET).remove(noticia.imagenes)
-      if (rmErr) console.warn('noticias: image cleanup failed', rmErr.message)
-    }
+    // Orphan image cleanup only — the noticia is already gone.
+    await borrarImagenesNoticia(noticia.imagenes)
     setNoticias(ns => ns.filter(n => n.id !== noticia.id))
   }
 
@@ -230,43 +186,15 @@ export default function SubcomisionNoticiasPage() {
 
     setPublicando(true)
 
-    // Upload in order; if one fails, remove the ones already uploaded (best
-    // effort) so no orphan files are left.
-    const subidas: string[] = []
-    const limpiarSubidas = async () => {
-      if (subidas.length === 0) return
-      const { error: rmErr } = await supabase.storage.from(BUCKET).remove(subidas)
-      if (rmErr) console.warn('noticias: image cleanup failed', rmErr.message)
+    // Upload in order; if one fails, the ones already uploaded are removed
+    // (lib/imagenesNoticia.ts).
+    const subida = await subirImagenesNoticia(autorId, imagenes.map(img => img.file))
+    if (!subida.ok) {
+      setFormError(subida.mensaje)
+      setPublicando(false)
+      return
     }
-    const inicio = Date.now()
-    for (const [i, img] of imagenes.entries()) {
-      // prepararImagen can throw (e.g. a file the browser cannot decode); treat
-      // it like a failed upload so earlier files are cleaned up and the form
-      // does not stay stuck in "publicando".
-      let path = ''
-      let fallo = false
-      try {
-        const subir = await prepararImagen(img.file)
-        const ext  = subir.name.split('.').pop() ?? 'jpg'
-        path = `${autorId}/${inicio}-${i}.${ext}`
-        const { error: uploadErr } = await supabase.storage
-          .from(BUCKET)
-          .upload(path, subir, { contentType: subir.type })
-        fallo = !!uploadErr
-      } catch (err) {
-        console.warn('noticias: image preparation failed', err)
-        fallo = true
-      }
-      if (fallo) {
-        await limpiarSubidas()
-        setFormError(imagenes.length > 1
-          ? `No se pudo subir la imagen ${i + 1} de ${imagenes.length}.`
-          : 'No se pudo subir la imagen.')
-        setPublicando(false)
-        return
-      }
-      subidas.push(path)
-    }
+    const subidas = subida.paths
 
     const fila = { ...validacion.payload, ...camposImagenesNoticia(subidas) }
     const { data, error } = await supabase
@@ -277,7 +205,7 @@ export default function SubcomisionNoticiasPage() {
 
     if (error || !data) {
       setFormError(error?.message ?? 'No se pudo publicar la noticia.')
-      await limpiarSubidas()
+      await borrarImagenesNoticia(subidas)
       setPublicando(false)
       return
     }
@@ -430,46 +358,7 @@ export default function SubcomisionNoticiasPage() {
               />
             </div>
 
-            <div>
-              <p className="font-lora text-xs tracking-widest text-tinta/50 block mb-2">
-                IMÁGENES (OPCIONAL, HASTA {MAX_IMAGENES_NOTICIA})
-              </p>
-              {imagenes.length > 0 && (
-                <ul className="grid grid-cols-3 gap-3 mb-3">
-                  {imagenes.map((img, i) => (
-                    <li key={img.preview}>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={img.preview} alt={`Imagen ${i + 1}`} className="w-full aspect-square object-cover" />
-                      <button
-                        type="button"
-                        onClick={() => quitarImagen(i)}
-                        aria-label={`Quitar imagen ${i + 1}`}
-                        className="font-lora text-xs tracking-widest text-rojo-texto hover:text-rojo-texto mt-1"
-                      >
-                        QUITAR
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {restantes > 0 && (
-                // sr-only en vez de hidden: el input sigue alcanzable con Tab, y
-                // el foco se ve en la etiqueta que hace de botón.
-                <label className="flex items-center justify-center border border-dashed border-gris-claro py-6 cursor-pointer hover:border-tinta/40 transition-colors focus-within:outline-2 focus-within:outline-oro focus-within:outline-offset-2">
-                  <span className="font-lora text-xs tracking-widest text-oro">
-                    {imagenes.length === 0 ? '+ AGREGAR IMÁGENES' : `+ AGREGAR MÁS (QUEDAN ${restantes})`}
-                  </span>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    onChange={handleElegirImagenes}
-                    className="sr-only"
-                  />
-                </label>
-              )}
-            </div>
+            <SelectorImagenesNoticia imagenes={imagenes} onChange={setImagenes} onError={setFormError} />
           </div>
 
           <label htmlFor="noticia-notificar" className="flex items-start gap-3 mt-5 cursor-pointer">

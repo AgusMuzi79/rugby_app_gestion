@@ -1,6 +1,5 @@
 import { useState, useCallback, useEffect } from 'react'
 import { Alert } from 'react-native'
-import * as FileSystem from 'expo-file-system/legacy'
 import { supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/authStore'
 import {
@@ -10,6 +9,7 @@ import {
   MAX_IMAGENES_NOTICIA,
 } from '@/lib/noticiaSubcomision'
 import { resultadoBorrado } from '@/lib/comunicadosAdmin'
+import { borrarImagenesNoticia, subirImagenesNoticia, urlImagenNoticia } from '@/lib/imagenesNoticia'
 import { useRefreshOnFocus } from './useRefreshOnFocus'
 import { useEstadoCarga } from './useEstadoCarga'
 
@@ -26,15 +26,7 @@ export interface NoticiaSubco {
   destacada_hasta: string | null
 }
 
-const BUCKET = 'noticias-imagenes'
 const LIMITE = 50
-
-function decodeBase64(base64: string): Uint8Array {
-  const binary = atob(base64)
-  const bytes  = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-  return bytes
-}
 
 // Subcomisión noticias: optional images (up to MAX_IMAGENES_NOTICIA) uploaded
 // first, in order, to the public 'noticias-imagenes' bucket under
@@ -73,7 +65,7 @@ export function useNoticiasSubcomision() {
       return {
         ...n,
         imagenes,
-        imagenesUrls: imagenes.map(path => supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl),
+        imagenesUrls: imagenes.map(urlImagenNoticia),
       }
     }))
     terminar()
@@ -115,33 +107,15 @@ export function useNoticiasSubcomision() {
 
     setPublicando(true)
 
-    // Upload in order; if one fails, remove the ones already uploaded (best
-    // effort) so no orphan files are left.
-    const subidas: string[] = []
-    const limpiarSubidas = async () => {
-      if (subidas.length === 0) return
-      const { error: rmErr } = await supabase.storage.from(BUCKET).remove(subidas)
-      if (rmErr) console.warn('noticias: image cleanup failed', rmErr.message)
+    // Upload in order; if one fails, the ones already uploaded are removed
+    // (lib/imagenesNoticia.ts).
+    const subida = await subirImagenesNoticia(autorId, imagenesUris)
+    if (!subida.ok) {
+      Alert.alert('Error', subida.mensaje)
+      setPublicando(false)
+      return false
     }
-    const inicio = Date.now()
-    for (const [i, uri] of imagenesUris.entries()) {
-      try {
-        const base64 = await FileSystem.readAsStringAsync(uri, { encoding: 'base64' })
-        const path   = `${autorId}/${inicio}-${i}.jpg`
-        const { error: uploadErr } = await supabase.storage
-          .from(BUCKET)
-          .upload(path, decodeBase64(base64), { contentType: 'image/jpeg' })
-        if (uploadErr) throw uploadErr
-        subidas.push(path)
-      } catch {
-        await limpiarSubidas()
-        Alert.alert('Error', imagenesUris.length > 1
-          ? `No se pudo subir la imagen ${i + 1} de ${imagenesUris.length}.`
-          : 'No se pudo subir la imagen.')
-        setPublicando(false)
-        return false
-      }
-    }
+    const subidas = subida.paths
 
     const fila = { ...validacion.payload, ...camposImagenesNoticia(subidas) }
     const { data, error: insertErr } = await supabase
@@ -152,7 +126,7 @@ export function useNoticiasSubcomision() {
 
     if (insertErr || !data) {
       Alert.alert('Error', insertErr?.message ?? 'No se pudo publicar la noticia.')
-      await limpiarSubidas()
+      await borrarImagenesNoticia(subidas)
       setPublicando(false)
       return false
     }
@@ -185,11 +159,8 @@ export function useNoticiasSubcomision() {
       await fetchNoticias()
       return
     }
-    if (noticia.imagenes.length > 0) {
-      // Orphan image cleanup only — the noticia is already gone.
-      const { error: rmErr } = await supabase.storage.from(BUCKET).remove(noticia.imagenes)
-      if (rmErr) console.warn('noticias: image cleanup failed', rmErr.message)
-    }
+    // Orphan image cleanup only — the noticia is already gone.
+    await borrarImagenesNoticia(noticia.imagenes)
     setNoticias(prev => prev.filter(n => n.id !== noticia.id))
   }, [fetchNoticias])
 

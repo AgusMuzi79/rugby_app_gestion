@@ -8,6 +8,8 @@ import {
   type AudienciaComunicado,
   type AudienciaMostrada,
 } from '@/lib/comunicadosAdmin'
+import { camposImagenesNoticia, MAX_IMAGENES_NOTICIA, pathsImagenesNoticia } from '@/lib/noticiaSubcomision'
+import { borrarImagenesNoticia, subirImagenesNoticia } from '@/lib/imagenesNoticia'
 import { useRefreshOnFocus } from './useRefreshOnFocus'
 import { useEstadoCarga } from './useEstadoCarga'
 
@@ -20,6 +22,8 @@ export interface Comunicado {
   audiencia:  AudienciaMostrada
   publicada:  boolean
   created_at: string
+  // Storage paths of the images (`imagenes`, or the legacy imagen_path), in order.
+  imagenes:   string[]
 }
 
 // Admin comunicados: noticias published straight away (no draft step) with an
@@ -40,7 +44,7 @@ export function useComunicadosAdmin() {
     try {
       const { data, error } = await supabase
         .from('noticias')
-        .select('id, titulo, cuerpo, audiencia, publicada, created_at')
+        .select('id, titulo, cuerpo, audiencia, publicada, created_at, imagen_path, imagenes')
         .order('created_at', { ascending: false })
         .limit(50)
 
@@ -50,7 +54,15 @@ export function useComunicadosAdmin() {
         setComunicados([])
       } else {
         setErrorCarga(null)
-        setComunicados((data ?? []).map(n => ({ ...n, audiencia: normalizarAudiencia(n.audiencia) })))
+        setComunicados((data ?? []).map(n => ({
+          id:         n.id,
+          titulo:     n.titulo,
+          cuerpo:     n.cuerpo,
+          publicada:  n.publicada,
+          created_at: n.created_at,
+          audiencia:  normalizarAudiencia(n.audiencia),
+          imagenes:   pathsImagenesNoticia(n),
+        })))
       }
     } catch (e) {
       setErrorCarga(e instanceof Error ? e.message : 'Error de conexión.')
@@ -67,11 +79,26 @@ export function useComunicadosAdmin() {
     titulo: string,
     cuerpo: string,
     audiencia: AudienciaComunicado,
+    imagenesUris: string[] = [],
   ): Promise<boolean> => {
     if (!session?.user.id) return false
+    if (imagenesUris.length > MAX_IMAGENES_NOTICIA) {
+      Alert.alert('Error', `Podés agregar hasta ${MAX_IMAGENES_NOTICIA} imágenes.`)
+      return false
+    }
     setPublicando(true)
 
+    // Images go up first, in order (lib/imagenesNoticia.ts); if the insert
+    // fails afterwards they are removed again.
+    let subidas: string[] = []
     try {
+      const subida = await subirImagenesNoticia(session.user.id, imagenesUris)
+      if (!subida.ok) {
+        Alert.alert('Error', subida.mensaje)
+        return false
+      }
+      subidas = subida.paths
+
       const { data, error } = await supabase
         .from('noticias')
         .insert({
@@ -81,11 +108,13 @@ export function useComunicadosAdmin() {
           audiencia,
           autor_id:  session.user.id,
           publicada: true,
+          ...camposImagenesNoticia(subidas),
         })
         .select('id')
         .single()
 
       if (error || !data) {
+        await borrarImagenesNoticia(subidas)
         Alert.alert('Error', error?.message ?? 'No se pudo publicar el comunicado.')
         return false
       }
@@ -98,6 +127,7 @@ export function useComunicadosAdmin() {
       await fetchComunicados()
       return true
     } catch (e) {
+      await borrarImagenesNoticia(subidas)
       Alert.alert('Error', e instanceof Error ? e.message : 'No se pudo publicar el comunicado.')
       return false
     } finally {
@@ -106,6 +136,7 @@ export function useComunicadosAdmin() {
   }, [session, fetchComunicados])
 
   const eliminar = useCallback(async (id: string): Promise<boolean> => {
+    const imagenes = comunicados.find(c => c.id === id)?.imagenes ?? []
     let data: { id: string }[] | null = null
     let error: { message: string } | null = null
     try {
@@ -128,9 +159,11 @@ export function useComunicadosAdmin() {
       await fetchComunicados()
       return false
     }
+    // Orphan image cleanup only — the comunicado is already gone.
+    await borrarImagenesNoticia(imagenes)
     setComunicados(prev => prev.filter(c => c.id !== id))
     return true
-  }, [fetchComunicados])
+  }, [comunicados, fetchComunicados])
 
   return { comunicados, loading, refrescando, errorCarga, publicando, publicar, eliminar, refetch: fetchComunicados }
 }

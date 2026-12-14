@@ -4,11 +4,13 @@
 
 import assert from 'node:assert/strict'
 import {
+  agregarImagenes,
   buildNoticiaSubcomision,
   camposImagenesNoticia,
   DIAS_DESTACADA,
   destacadaHasta,
   MAX_IMAGENES_NOTICIA,
+  mensajeFalloSubida,
   pathsImagenesNoticia,
 } from './noticiaSubcomision'
 
@@ -116,6 +118,18 @@ caso('missing author is rejected', () => {
   const r = buildNoticiaSubcomision({ titulo: 'X', autorId: '' })
   assert.equal(r.ok, false)
   if (!r.ok) assert.equal(r.error, 'sin_autor')
+})
+
+caso('agregarImagenes appends in order and caps at MAX_IMAGENES_NOTICIA', () => {
+  assert.deepEqual(agregarImagenes([], ['a', 'b']), { lista: ['a', 'b'], descartadas: 0 })
+  assert.deepEqual(agregarImagenes(['a', 'b', 'c', 'd'], ['e', 'f', 'g', 'h']), { lista: ['a', 'b', 'c', 'd', 'e', 'f'], descartadas: 2 })
+  assert.deepEqual(agregarImagenes(['a', 'b', 'c', 'd', 'e', 'f'], ['g']), { lista: ['a', 'b', 'c', 'd', 'e', 'f'], descartadas: 1 })
+  assert.equal(MAX_IMAGENES_NOTICIA, 6)
+})
+
+caso('mensajeFalloSubida names which image failed only when there are several', () => {
+  assert.equal(mensajeFalloSubida(0, 1), 'No se pudo subir la imagen.')
+  assert.equal(mensajeFalloSubida(2, 4), 'No se pudo subir la imagen 3 de 4.')
 })
 
 console.log(`\n${casos} casos ok`)
