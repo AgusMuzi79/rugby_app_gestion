@@ -435,7 +435,15 @@ export function useEventos(modo: ModoEventos = 'subcomision') {
     setErrorGuardado(null)
   }
 
+  // Any edit clears the last save error: otherwise a stale "Ingresá un nombre…"
+  // stays on screen after the user types the name and looks like a real failure.
+  function editarForm(f: NuevoEventoForm) {
+    setForm(f)
+    setErrorGuardado(null)
+  }
+
   function toggleDivisionForm(id: string) {
+    setErrorGuardado(null)
     setForm(f => ({
       ...f,
       divisionIds: f.divisionIds.includes(id)
@@ -515,7 +523,7 @@ export function useEventos(modo: ModoEventos = 'subcomision') {
     abrirModal,
     cerrarModal,
     form,
-    setForm,
+    setForm:         editarForm,
     toggleDivisionForm,
     guardando,
     errorGuardado,
